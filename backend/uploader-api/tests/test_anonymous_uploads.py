@@ -108,6 +108,17 @@ async def test_the_id_is_the_only_claim_on_an_anonymous_upload(db, new_upload):
     assert await DbUpload.anonymous_by_ids(db, []) == []
 
 
+@pytest.mark.asyncio
+async def test_a_purged_anonymous_upload_is_no_longer_tracked(db, new_upload):
+    await DbUser.upsert(db, DbUser(sub=ANONYMOUS_SUB, username="anonymous"))
+    kept = await new_upload(user_sub=ANONYMOUS_SUB)
+    purged = await new_upload(user_sub=ANONYMOUS_SUB)
+    await DbUpload.mark_purged(db, purged.id)
+
+    found = await DbUpload.anonymous_by_ids(db, [kept.id, purged.id])
+    assert [u.id for u in found] == [kept.id]
+
+
 def _no_db() -> AsyncConnection:
     return MagicMock(spec=AsyncConnection)
 
