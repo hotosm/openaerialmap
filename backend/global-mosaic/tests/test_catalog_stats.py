@@ -67,6 +67,16 @@ ITEMS = [
     # A zero GSD counts as unknown; no platform falls back to the default.
     item("noaa", "noaa-emergency-response", 2024, 4, gsd=0),
     item("dem", "cop-dem-glo-30", 2021, gsd=30),
+    # Deleted (ADR 0012): counted nowhere, so no figure below includes it.
+    item(
+        "deleted",
+        OAM,
+        2020,
+        7,
+        platform="uav",
+        gsd=0.05,
+        expires="2026-12-01T00:00:00Z",
+    ),
 ]
 
 NOW = datetime(2026, 11, 16, tzinfo=UTC)

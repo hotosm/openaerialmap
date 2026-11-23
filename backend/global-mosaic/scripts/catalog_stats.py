@@ -57,7 +57,9 @@ WITH items AS (
            CASE WHEN i.collection = ANY(%(hosted)s) THEN 'hosted' ELSE 'federated' END AS grp
     FROM pgstac.items i
     JOIN pgstac.collections c ON c.id = i.collection
-    WHERE i.collection = ANY(%(hosted)s) OR i.collection = ANY(%(federated)s)
+    WHERE (i.collection = ANY(%(hosted)s) OR i.collection = ANY(%(federated)s))
+      -- Deleted imagery (ADR 0012).
+      AND NOT (i.content -> 'properties' ? 'expires')
 ),
 typed AS (
     SELECT *,
