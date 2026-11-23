@@ -701,3 +701,52 @@ def test_workflow_egress_reaches_the_bundled_store():
         "app.kubernetes.io/name": "rustfs",
         "app.kubernetes.io/instance": "oam",
     } in (selectors)
+
+
+def api_container(docs: list[dict]) -> dict:
+    (api,) = (
+        d
+        for d in of_kind(docs, "Deployment")
+        if d["metadata"]["labels"].get("app.kubernetes.io/component") == "backend"
+    )
+    (container,) = (
+        c
+        for c in api["spec"]["template"]["spec"]["containers"]
+        if c["name"] == "uploader-api"
+    )
+    return container
+
+
+def purge_job(docs: list[dict]) -> dict:
+    (cronjob,) = of_kind(docs, "CronJob")
+    return cronjob
+
+
+def test_the_purge_runs_daily_and_never_twice_at_once():
+    """ADR 0012: one run a day, and a slow run is not joined by the next."""
+    spec = purge_job(render(purge__enabled=True))["spec"]
+    (container,) = spec["jobTemplate"]["spec"]["template"]["spec"]["containers"]
+    assert spec["schedule"] == "17 3 * * *"
+    assert spec["concurrencyPolicy"] == "Forbid"
+    assert container["command"] == ["python", "-m", "app.imagery.purge", "expired"]
+
+
+def test_the_purge_uses_the_api_image_and_environment():
+    """It reaches the same databases and bucket as the API it purges for."""
+    docs = render(s3Secret__name="oam-s3", purge__enabled=True)
+    pod = purge_job(docs)["spec"]["jobTemplate"]["spec"]["template"]["spec"]
+    (container,) = pod["containers"]
+    api = api_container(docs)
+    # The API alone needs to know its own address.
+    api_only = {"OAM_UPLOAD_DOMAIN", "WF_CALLBACK_URL"}
+    assert container["image"] == api["image"]
+    assert {e["name"] for e in container["env"]} == {
+        e["name"] for e in api["env"]
+    } - api_only
+    assert container["envFrom"] == api["envFrom"]
+    assert pod["restartPolicy"] == "Never"
+
+
+def test_no_purge_job_by_default():
+    """A purge cannot be undone, so each environment turns it on itself."""
+    assert of_kind(render(), "CronJob") == []
