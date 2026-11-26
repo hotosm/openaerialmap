@@ -1,6 +1,7 @@
 """Dataclass models for the user mirror and persisted upload state."""
 
 import logging
+import uuid
 from dataclasses import asdict, dataclass, is_dataclass
 from datetime import datetime
 from enum import StrEnum
@@ -390,6 +391,53 @@ class DbUpload:
                 {"s": user_sub, "n": limit},
             )
             return await cur.fetchall()
+
+    @classmethod
+    async def count_unpublished(cls, db: AsyncConnection, user_sub: str) -> int:
+        """Count a user's uploads that are not published imagery yet.
+
+        A success is listed from the catalogue instead, and an abort was the
+        uploader's own choice.
+        """
+        cur = await db.execute(
+            "SELECT count(*) FROM uploads WHERE user_sub = %(s)s "
+            "AND status NOT IN ('Succeeded', 'Aborted');",
+            {"s": user_sub},
+        )
+        row = await cur.fetchone()
+        return row[0]
+
+    @classmethod
+    async def unpublished(
+        cls, db: AsyncConnection, user_sub: str, *, limit: int, offset: int
+    ) -> list[Self]:
+        """List a page of a user's uploads that are not published, newest first."""
+        async with db.cursor(row_factory=class_row(cls)) as cur:
+            await cur.execute(
+                "SELECT * FROM uploads WHERE user_sub = %(s)s "
+                "AND status NOT IN ('Succeeded', 'Aborted') "
+                "ORDER BY created_at DESC, id LIMIT %(n)s OFFSET %(o)s;",
+                {"s": user_sub, "n": limit, "o": offset},
+            )
+            return await cur.fetchall()
+
+    @classmethod
+    async def filenames(cls, db: AsyncConnection, ids: list[str]) -> dict[str, str]:
+        """Map Item ids to the file uploaded for them, where there was an upload."""
+        # Imported Items have ids that are not UUIDs, and the column would refuse them.
+        upload_ids = []
+        for item_id in ids:
+            try:
+                upload_ids.append(uuid.UUID(item_id))
+            except ValueError:
+                continue
+        if not upload_ids:
+            return {}
+        cur = await db.execute(
+            "SELECT id, filename FROM uploads WHERE id = ANY(%(ids)s);",
+            {"ids": upload_ids},
+        )
+        return {str(row[0]): row[1] for row in await cur.fetchall() if row[1]}
 
     @classmethod
     async def anonymous_by_ids(
