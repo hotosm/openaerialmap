@@ -75,16 +75,6 @@ async def upload_page(auth_user: object | None, request: Request) -> Template:
     )
 
 
-@get("/uploads", dependencies={"auth_user": Provide(login_required)})
-async def uploads_partial(auth_user: object, db: AsyncConnection) -> Template:
-    """Render the current user's uploads list (htmx partial, polled)."""
-    uploads = await DbUpload.for_user(db, get_user_sub(auth_user))
-    return HTMXTemplate(
-        template_name="partials/uploads.html",
-        context={"uploads": uploads},
-    )
-
-
 @get("/uploads/anonymous", cache_control=CacheControlHeader(no_store=True))
 async def anonymous_uploads_partial(
     db: AsyncConnection, ids: FromQuery[str] = ""
@@ -127,7 +117,6 @@ page_router = Router(
     path="/",
     route_handlers=[
         upload_page,
-        uploads_partial,
         anonymous_uploads_partial,
         profile_page,
         profile_sync,

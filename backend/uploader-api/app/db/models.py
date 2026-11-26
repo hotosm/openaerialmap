@@ -377,22 +377,6 @@ class DbUpload:
             return await cur.fetchone()
 
     @classmethod
-    async def for_user(
-        cls, db: AsyncConnection, user_sub: str, limit: int = 50
-    ) -> list[Self]:
-        """List a user's most recent uploads, newest first.
-
-        Bounded because the page polls this every five seconds.
-        """
-        async with db.cursor(row_factory=class_row(cls)) as cur:
-            await cur.execute(
-                "SELECT * FROM uploads WHERE user_sub = %(s)s "
-                "ORDER BY created_at DESC LIMIT %(n)s;",
-                {"s": user_sub, "n": limit},
-            )
-            return await cur.fetchall()
-
-    @classmethod
     async def count_unpublished(cls, db: AsyncConnection, user_sub: str) -> int:
         """Count a user's uploads that are not published imagery yet.
 

@@ -82,7 +82,8 @@ async def test_an_anonymous_upload_names_nobody(db):
     # Dropped however it was filled in, not just left undefaulted.
     assert "contact" not in upload.dataset_meta
     caller = get_user_sub(_USER)
-    assert upload.id not in [u.id for u in await DbUpload.for_user(db, caller)]
+    listed = await DbUpload.unpublished(db, caller, limit=50, offset=0)
+    assert upload.id not in [u.id for u in listed]
     assert await DbUpload.get_owned(db, upload.id, caller) is None
 
 

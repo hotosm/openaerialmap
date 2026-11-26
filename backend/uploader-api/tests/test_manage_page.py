@@ -20,6 +20,7 @@ from psycopg import AsyncConnection
 import app
 from app.auth import auth_deps, organisations
 from app.db.models import DbUpload
+from app.htmx.page_routes import page_router, upload_page
 from app.imagery import routes
 from app.imagery.routes import OWNER_FIELD
 from app.main import _configure_templates, _htmx_exception_handler
@@ -291,3 +292,32 @@ def test_no_imagery_says_where_to_start(client, account, signed_in, member_of, i
 
     assert "You have no imagery yet." in resp.text
     assert "oam-pager" not in resp.text
+
+
+def test_the_upload_tab_leaves_tracking_to_manage(member_of, account):
+    member_of()
+    client = create_test_client(
+        route_handlers=[upload_page],
+        template_config=TemplateConfig(
+            directory=Path(app.__file__).parent / "templates",
+            engine=JinjaTemplateEngine,
+            engine_callback=_configure_templates,
+        ),
+        dependencies={"auth_user": Provide(lambda: account, sync_to_thread=False)},
+    )
+
+    with client:
+        resp = client.get("/")
+
+    assert 'aria-current="page">Upload' in resp.text
+    assert 'href="/imagery"' in resp.text
+    assert 'id="uploads-list"' not in resp.text
+    assert "Your uploads" not in resp.text
+
+
+def test_the_uploads_list_route_is_gone():
+    """Manage lists uploads now; nothing polls the old partial."""
+    paths = {route.path for route in page_router.routes}
+
+    assert "/uploads" not in paths
+    assert "/uploads/anonymous" in paths
