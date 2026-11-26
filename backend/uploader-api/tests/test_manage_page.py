@@ -1,0 +1,293 @@
+"""The Manage tab: the caller's imagery, unpublished uploads first."""
+
+import uuid
+from datetime import UTC, datetime
+from pathlib import Path
+from unittest.mock import MagicMock
+
+import psycopg
+import pytest
+from litestar import Router
+from litestar import status_codes as status
+from litestar.di import Provide
+from litestar.exceptions import HTTPException
+from litestar.plugins.htmx import HTMXPlugin
+from litestar.plugins.jinja import JinjaTemplateEngine
+from litestar.template.config import TemplateConfig
+from litestar.testing import create_test_client
+from psycopg import AsyncConnection
+
+import app
+from app.auth import auth_deps, organisations
+from app.db.models import DbUpload
+from app.imagery import routes
+from app.imagery.routes import OWNER_FIELD
+from app.main import _configure_templates, _htmx_exception_handler
+from app.uploads import pgstac
+
+_HTMX = {"HX-Request": "true"}
+
+
+def _no_db() -> AsyncConnection:
+    return MagicMock(spec=AsyncConnection)
+
+
+def _item(item_id: str, owner: str, **props) -> dict:
+    return {
+        "id": item_id,
+        "properties": {
+            "title": item_id,
+            "datetime": "2026-05-01T00:00:00Z",
+            "created": "2026-11-20T10:00:00Z",
+            OWNER_FIELD: owner,
+            **props,
+        },
+        "assets": {"thumbnail": {"href": f"https://tiles.example/{item_id}.png"}},
+    }
+
+
+@pytest.fixture
+def account() -> dict:
+    return {"sub": f"hotosm|{uuid.uuid4()}", "name": "A Name"}
+
+
+@pytest.fixture
+def signed_in(monkeypatch):
+    """Sign the given account in for requests through the client."""
+
+    def _as(account: dict | None):
+        async def current_user(request):
+            return account
+
+        monkeypatch.setattr(auth_deps, "_auth_disabled", lambda: False)
+        monkeypatch.setattr(auth_deps, "get_current_user", current_user)
+        monkeypatch.setattr(auth_deps, "get_current_user_optional", current_user)
+
+    return _as
+
+
+@pytest.fixture
+def member_of(monkeypatch):
+    """Make Login report the caller as a member of the given organisations."""
+
+    def _set(*orgs: organisations.Organisation):
+        async def fake(user_sub, session_token):
+            return list(orgs)
+
+        monkeypatch.setattr(organisations, "user_organisations", fake)
+
+    return _set
+
+
+@pytest.fixture
+def imagery(monkeypatch):
+    """Both sources faked: upload rows and catalogue Items, in list order."""
+    state = {"uploads": [], "items": [], "filenames": {}, "owners": None}
+
+    async def count_unpublished(db, user_sub):
+        return len(state["uploads"])
+
+    async def unpublished(db, user_sub, *, limit, offset):
+        return state["uploads"][offset : offset + limit]
+
+    async def filenames(db, ids):
+        return {i: name for i, name in state["filenames"].items() if i in ids}
+
+    async def count_owned(owner_ids):
+        state["owners"] = owner_ids
+        return len(state["items"])
+
+    async def owned_items(owner_ids, *, limit, offset):
+        return state["items"][offset : offset + limit]
+
+    monkeypatch.setattr(DbUpload, "count_unpublished", count_unpublished)
+    monkeypatch.setattr(DbUpload, "unpublished", unpublished)
+    monkeypatch.setattr(DbUpload, "filenames", filenames)
+    monkeypatch.setattr(pgstac, "count_owned", count_owned)
+    monkeypatch.setattr(pgstac, "owned_items", owned_items)
+    return state
+
+
+@pytest.fixture
+def client():
+    return create_test_client(
+        route_handlers=[
+            Router(
+                path="/imagery",
+                route_handlers=[routes.manage_page],
+                dependencies={"db": Provide(_no_db, sync_to_thread=False)},
+            )
+        ],
+        plugins=[HTMXPlugin()],
+        template_config=TemplateConfig(
+            directory=Path(app.__file__).parent / "templates",
+            engine=JinjaTemplateEngine,
+            engine_callback=_configure_templates,
+        ),
+        exception_handlers={HTTPException: _htmx_exception_handler},
+    )
+
+
+def test_unpublished_uploads_come_before_published_imagery(
+    client, account, signed_in, member_of, imagery
+):
+    signed_in(account)
+    member_of()
+    imagery["uploads"] = [
+        DbUpload(
+            id=str(uuid.uuid4()),
+            title="Still converting",
+            filename="a.tif",
+            status="Converting",
+            created_at=datetime(2026, 11, 26, 10, 35, tzinfo=UTC),
+        )
+    ]
+    imagery["items"] = [_item("ward-5", account["sub"])]
+    imagery["filenames"] = {"ward-5": "ward5.tif"}
+
+    with client:
+        resp = client.get("/imagery")
+
+    assert resp.status_code == status.HTTP_200_OK
+    assert resp.text.index("Still converting") < resp.text.index("ward-5")
+    assert 'aria-current="page">Manage' in resp.text
+    assert "ward5.tif" in resp.text
+    assert 'href="/imagery/ward-5"' in resp.text
+    # Something is still processing, so the list asks again.
+    assert 'hx-trigger="every 5s"' in resp.text
+
+
+def test_a_list_with_nothing_processing_is_not_polled(
+    client, account, signed_in, member_of, imagery
+):
+    signed_in(account)
+    member_of()
+    imagery["uploads"] = [
+        DbUpload(id=str(uuid.uuid4()), title="Broke", filename="b.tif", status="Failed")
+    ]
+    imagery["items"] = [_item("ward-5", account["sub"])]
+
+    with client:
+        resp = client.get("/imagery")
+
+    assert "every 5s" not in resp.text
+    assert "Broke" in resp.text
+
+
+def test_htmx_gets_the_list_alone_unless_it_restores_history(
+    client, account, signed_in, member_of, imagery
+):
+    signed_in(account)
+    member_of()
+    imagery["items"] = [_item("ward-5", account["sub"])]
+
+    with client:
+        swap = client.get("/imagery", headers=_HTMX)
+        restore = client.get(
+            "/imagery", headers={**_HTMX, "HX-History-Restore-Request": "true"}
+        )
+
+    assert 'id="imagery-list"' in swap.text
+    assert "oam-tabs" not in swap.text
+    assert "oam-tabs" in restore.text
+
+
+def test_the_page_in_the_url_is_the_page_shown(
+    client, account, signed_in, member_of, imagery
+):
+    signed_in(account)
+    member_of()
+    imagery["items"] = [_item(f"item-{n:02}", account["sub"]) for n in range(45)]
+
+    with client:
+        resp = client.get("/imagery?page=2")
+        last = client.get("/imagery?page=99")
+
+    assert 'aria-current="page">2<' in resp.text
+    assert "item-20" in resp.text
+    assert "item-19" not in resp.text
+    assert 'href="/imagery?page=3"' in resp.text
+    assert "21-40 of 45" in resp.text
+    # A page past the end shows the last one.
+    assert 'aria-current="page">3<' in last.text
+
+
+def test_organisation_imagery_is_editable_only_by_its_managers(
+    client, account, signed_in, member_of, imagery
+):
+    signed_in(account)
+    member_of(
+        organisations.Organisation(id="org-1", name="Mappers", role="member"),
+        organisations.Organisation(id="org-2", name="Editors", role="manager"),
+    )
+    imagery["items"] = [
+        _item("members-item", "hotosm-org|org-1"),
+        _item("managers-item", "hotosm-org|org-2"),
+    ]
+
+    with client:
+        resp = client.get("/imagery")
+
+    assert imagery["owners"] == [account["sub"], "hotosm-org|org-1", "hotosm-org|org-2"]
+    assert "Mappers" in resp.text
+    assert 'href="/imagery/managers-item"' in resp.text
+    assert 'href="/imagery/members-item"' not in resp.text
+
+
+def test_without_login_the_list_is_your_own_with_a_warning(
+    client, account, signed_in, imagery, monkeypatch
+):
+    signed_in(account)
+
+    async def unavailable(user_sub, session_token):
+        raise organisations.LoginUnavailable
+
+    monkeypatch.setattr(organisations, "user_organisations", unavailable)
+    imagery["items"] = [_item("ward-5", account["sub"])]
+
+    with client:
+        resp = client.get("/imagery")
+
+    assert resp.status_code == status.HTTP_200_OK
+    assert imagery["owners"] == [account["sub"]]
+    assert "HOT Login is not answering" in resp.text
+    assert "ward-5" in resp.text
+
+
+def test_a_catalogue_that_does_not_answer_is_a_503(
+    client, account, signed_in, member_of, imagery, monkeypatch
+):
+    signed_in(account)
+    member_of()
+
+    async def down(owner_ids):
+        raise psycopg.OperationalError("connection refused")
+
+    monkeypatch.setattr(pgstac, "count_owned", down)
+
+    with client:
+        resp = client.get("/imagery")
+
+    assert resp.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+    assert "The catalogue is not answering" in resp.text
+
+
+def test_signed_out_is_asked_to_sign_in(client, signed_in, imagery):
+    signed_in(None)
+
+    with client:
+        resp = client.get("/imagery")
+
+    assert resp.status_code == status.HTTP_401_UNAUTHORIZED
+    assert "Sign in to manage your imagery." in resp.text
+
+
+def test_no_imagery_says_where_to_start(client, account, signed_in, member_of, imagery):
+    signed_in(account)
+    member_of()
+
+    with client:
+        resp = client.get("/imagery")
+
+    assert "You have no imagery yet." in resp.text
+    assert "oam-pager" not in resp.text

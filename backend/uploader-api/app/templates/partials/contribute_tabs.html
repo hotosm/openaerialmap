@@ -1,0 +1,5 @@
+<!-- Links, not script tabs: each is its own page, so either can be linked to. -->
+<nav class="oam-tabs" aria-label="Contribute">
+  <a href="/"{% if active_tab == "upload" %} aria-current="page"{% endif %}>Upload</a>
+  <a href="/imagery"{% if active_tab == "manage" %} aria-current="page"{% endif %}>Manage</a>
+</nav>

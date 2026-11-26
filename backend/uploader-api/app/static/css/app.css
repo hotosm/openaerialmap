@@ -549,3 +549,90 @@ hotosm-auth {
   justify-content: flex-end;
   gap: 0.75rem;
 }
+
+/* Contribute: Upload and Manage are pages, shown as tabs. */
+.oam-tabs {
+  display: flex;
+  gap: 1.5rem;
+  margin-bottom: 1rem;
+  border-bottom: var(--oam-border-hairline) solid var(--oam-greylight);
+}
+
+.oam-tabs a {
+  /* Sits on the border, so the active underline replaces it, not stacks on it. */
+  margin-bottom: calc(-1 * var(--oam-border-hairline));
+  padding-bottom: 0.4rem;
+  border-bottom: 0.1875rem solid transparent;
+  font-size: var(--oam-text-subtitle);
+  color: var(--oam-bluegrey);
+  text-decoration: none;
+}
+
+.oam-tabs a[aria-current="page"] {
+  border-bottom-color: var(--oam-bluedark);
+  color: var(--oam-bluedark);
+  font-weight: var(--hot-font-weight-semibold);
+}
+
+/* Manage list: columns beyond the ones the uploads table already sizes. */
+.oam-col--thumb {
+  width: 4.5rem;
+}
+
+.oam-col--imagery {
+  width: 28%;
+}
+
+.oam-col--links {
+  width: 15%;
+}
+
+.oam-col--edit {
+  width: 3rem;
+}
+
+.oam-imagery-list__thumb {
+  display: block;
+  width: 3.5rem;
+  aspect-ratio: 1;
+  object-fit: cover;
+  border-radius: var(--oam-radius-control);
+  background: var(--oam-grey-100);
+}
+
+.oam-imagery-list__links a {
+  display: block;
+}
+
+.oam-icon-link {
+  display: inline-flex;
+  color: var(--oam-bluedark);
+}
+
+.oam-pager {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.75rem;
+  margin-top: 1rem;
+  font-size: var(--oam-text-small);
+}
+
+.oam-pager [aria-current="page"] {
+  font-weight: var(--hot-font-weight-semibold);
+  text-decoration: underline;
+}
+
+.oam-pager__count {
+  text-align: center;
+}
+
+/* Read by screen readers, not shown: the tabs are the visible heading. */
+.oam-visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

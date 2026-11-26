@@ -48,7 +48,7 @@ TEMPLATE_DIR = Path(__file__).parent / "templates"
 _HEALTHCHECK_PATHS = ("/__lbheartbeat__", "/__heartbeat__")
 
 # Successful upload-list polls are routine noise.
-_POLLED_PATHS = ("/uploads", "/uploads/anonymous")
+_POLLED_PATHS = ("/imagery", "/uploads/anonymous")
 
 # A prefill link can carry a presigned source_url, which has no business in a
 # log. The page prefers the URL fragment, which never reaches us at all.

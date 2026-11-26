@@ -1,4 +1,4 @@
-"""Server-rendered pages to manage published imagery.
+"""Server-rendered pages to list and manage published imagery.
 
 Changes are checked against ownership here and written straight into pgstac,
 the only path that writes stored Items (ADR 0011). Each change is recorded
@@ -10,12 +10,13 @@ import logging
 from datetime import datetime
 from typing import Annotated, Any
 
+import psycopg
 from litestar import Request, Router, get, post
 from litestar import status_codes as status
 from litestar.di import Provide
 from litestar.enums import RequestEncodingType
 from litestar.exceptions import HTTPException
-from litestar.params import Body
+from litestar.params import Body, FromQuery
 from litestar.plugins.htmx import HTMXTemplate
 from litestar.response import Template
 from psycopg import AsyncConnection
@@ -30,7 +31,8 @@ from app.auth.auth_deps import (
     session_token,
 )
 from app.db.database import db_conn
-from app.db.models import DbImageryChange
+from app.db.models import TERMINAL_STATUSES, DbImageryChange, DbUpload, UploadStatus
+from app.imagery import listing
 from app.imagery.metadata import (
     MAX_SEEN_LENGTH,
     MAX_TITLE_LENGTH,
@@ -236,14 +238,18 @@ def _date_label(when: datetime) -> str:
     return f"{when.day} {when:%b %Y}"
 
 
+def _date(value: str | None) -> str | None:
+    """Label an ISO date from an Item, or None if it is missing or unreadable."""
+    try:
+        return _date_label(datetime.fromisoformat(value)) if value else None
+    except (TypeError, ValueError):
+        return None
+
+
 def _summary(item: dict[str, Any]) -> dict[str, Any]:
     """Describe the imagery for its page: a preview and a few facts."""
     props = item.get("properties", {})
-    captured = props.get("datetime") or props.get("start_datetime")
-    try:
-        captured = _date_label(datetime.fromisoformat(captured)) if captured else None
-    except (TypeError, ValueError):
-        captured = None
+    captured = _date(props.get("datetime") or props.get("start_datetime"))
     gsd = props.get("gsd")
     providers = props.get("providers") or [{}]
     return {
@@ -292,6 +298,140 @@ def _problem_page(
         template_name="imagery.html",
         context={"problem": detail, "problem_variant": variant},
         status_code=status_code,
+    )
+
+
+# Statuses that end an upload without published imagery.
+_FAILED = frozenset({UploadStatus.FAILED, UploadStatus.ERROR})
+_CATALOGUE_DOWN = (
+    "The catalogue is not answering, so your imagery cannot be listed. Try again "
+    "in a moment."
+)
+
+
+def _upload_row(upload: DbUpload) -> dict[str, Any]:
+    """Describe an upload that has no published imagery yet."""
+    return {
+        "id": upload.id,
+        "published": False,
+        "title": upload.title or upload.filename,
+        "filename": upload.filename,
+        "status": upload.status,
+        "failed": upload.status in _FAILED,
+        "pending": upload.status not in TERMINAL_STATUSES,
+        "when": _date_label(upload.created_at) if upload.created_at else None,
+        "message": upload.message,
+        "warning": upload.warning,
+    }
+
+
+def _item_row(
+    item: dict[str, Any],
+    user_sub: str,
+    orgs: list[organisations.Organisation],
+    filenames: dict[str, str],
+) -> dict[str, Any]:
+    """Describe published imagery for the list, and whether the caller may edit it."""
+    props = item.get("properties", {})
+    owner = props.get(OWNER_FIELD)
+    summary = _summary(item)
+    return {
+        "id": item["id"],
+        "published": True,
+        "title": summary["title"],
+        "thumbnail": summary["thumbnail"],
+        "captured": dict(summary["facts"]).get("Captured"),
+        "filename": filenames.get(item["id"]),
+        "pending": False,
+        "when": _date(props.get("created")),
+        # The caller's own imagery needs no name; an organisation's does.
+        "owner_name": None if owner == user_sub else _owner_name(owner, user_sub, orgs),
+        "can_edit": organisations.can_edit(owner, user_sub, orgs),
+    }
+
+
+def _wants_list_only(request: Request) -> bool:
+    """Whether htmx asked for the list alone rather than the whole page.
+
+    Restoring history sends HX-Request too, but needs the page around the list.
+    """
+    return (
+        request.headers.get("HX-Request") == "true"
+        and request.headers.get("HX-History-Restore-Request") != "true"
+    )
+
+
+@get("/", dependencies={"auth_user": Provide(get_optional_auth_user)})
+async def manage_page(
+    auth_user: object | None,
+    db: AsyncConnection,
+    request: Request,
+    page: FromQuery[str] = "1",
+) -> Template:
+    """List the caller's imagery: unpublished uploads first, then published Items."""
+    template = (
+        "partials/imagery_list.html"
+        if _wants_list_only(request)
+        else "imagery_list.html"
+    )
+    if auth_user is None:
+        return HTMXTemplate(
+            template_name="imagery_list.html",
+            context={
+                "problem": "Sign in to manage your imagery.",
+                "problem_variant": "info",
+            },
+            status_code=status.HTTP_401_UNAUTHORIZED,
+        )
+    user_sub = get_user_sub(auth_user)
+    orgs_unavailable = False
+    try:
+        orgs = await organisations.user_organisations(user_sub, session_token(request))
+    except organisations.LoginUnavailable:
+        # The caller's own imagery can still be listed; only their organisations'
+        # is missing, and the page says so.
+        log.warning("Could not list organisations from HOT Login", exc_info=True)
+        orgs, orgs_unavailable = [], True
+    owners = [user_sub, *(org.owner_id for org in orgs)]
+
+    uploads_count = await DbUpload.count_unpublished(db, user_sub)
+    try:
+        paging = listing.window(page, uploads_count, await pgstac.count_owned(owners))
+        items = (
+            await pgstac.owned_items(
+                owners, limit=paging.items_limit, offset=paging.items_offset
+            )
+            if paging.items_limit
+            else []
+        )
+    except psycopg.Error:
+        log.warning("Could not list imagery from pgstac", exc_info=True)
+        return HTMXTemplate(
+            template_name=template,
+            context={"problem": _CATALOGUE_DOWN, "problem_variant": "danger"},
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+        )
+    uploads = (
+        await DbUpload.unpublished(
+            db, user_sub, limit=paging.uploads_limit, offset=paging.uploads_offset
+        )
+        if paging.uploads_limit
+        else []
+    )
+    filenames = await DbUpload.filenames(db, [item["id"] for item in items])
+    rows = [
+        *(_upload_row(upload) for upload in uploads),
+        *(_item_row(item, user_sub, orgs, filenames) for item in items),
+    ]
+    return HTMXTemplate(
+        template_name=template,
+        context={
+            "rows": rows,
+            "paging": paging,
+            "page_numbers": listing.page_numbers(paging.page, paging.last),
+            "pending": any(row["pending"] for row in rows),
+            "orgs_unavailable": orgs_unavailable,
+        },
     )
 
 
@@ -468,7 +608,7 @@ async def save_details(
 
 imagery_router = Router(
     path="/imagery",
-    route_handlers=[imagery_page, transfer_imagery, save_details],
+    route_handlers=[manage_page, imagery_page, transfer_imagery, save_details],
     dependencies={
         "db": Provide(db_conn),
         "auth_user": Provide(login_required),

@@ -1,0 +1,138 @@
+<!-- Asks again only while something on this page is still processing. -->
+<div
+  id="imagery-list"
+  {% if pending %}hx-get="/imagery?page={{ paging.page }}" hx-trigger="every 5s" hx-swap="outerHTML"{% endif %}
+>
+  {% if problem %}
+  <wa-callout variant="{{ problem_variant }}">
+    <span>{{ problem }}</span>
+  </wa-callout>
+  {% else %} {% if orgs_unavailable %}
+  <wa-callout variant="warning">
+    <span>
+      HOT Login is not answering, so imagery your organisations own is missing from
+      this list. Reload the page in a moment to see it.
+    </span>
+  </wa-callout>
+  {% endif %} {% if not rows %}
+  <p class="oam-muted">You have no imagery yet. Start from the Upload tab.</p>
+  {% else %}
+  <!-- app.css stacks these rows on phones, which drops the implicit table roles. -->
+  <table class="oam-table oam-imagery-list" role="table">
+    <colgroup>
+      <col class="oam-col--thumb" />
+      <col class="oam-col--imagery" />
+      <col class="oam-col--file" />
+      <col class="oam-col--status" />
+      <col class="oam-col--links" />
+      <col class="oam-col--edit" />
+    </colgroup>
+    <thead>
+      <tr role="row">
+        <th role="columnheader"><span class="oam-visually-hidden">Preview</span></th>
+        <th role="columnheader">Imagery</th>
+        <th role="columnheader">File</th>
+        <th role="columnheader">Status</th>
+        <th role="columnheader"><span class="oam-visually-hidden">Links</span></th>
+        <th role="columnheader"><span class="oam-visually-hidden">Edit</span></th>
+      </tr>
+    </thead>
+    <tbody role="rowgroup">
+      {% for row in rows %}
+      <tr role="row">
+        <td role="cell">
+          {% if row.thumbnail %}
+          <img class="oam-imagery-list__thumb" src="{{ row.thumbnail }}" alt="" loading="lazy" />
+          {% else %}
+          <div class="oam-imagery-list__thumb"></div>
+          {% endif %}
+        </td>
+        <td role="cell" data-label="Imagery">
+          {{ row.title }}
+          {% if row.captured %}<p class="oam-muted">Captured {{ row.captured }}</p>{% endif %}
+          {% if row.owner_name %}<p class="oam-muted">{{ row.owner_name }}</p>{% endif %}
+        </td>
+        <td role="cell" data-label="File">{{ row.filename or "-" }}</td>
+        <td role="cell" data-label="Status">
+          {% if row.published %}
+          <wa-tag variant="success" size="s">Published</wa-tag>
+          {% elif row.failed %}
+          <wa-tag variant="danger" size="s">{{ row.status }}</wa-tag>
+          {% else %}
+          <wa-tag variant="neutral" size="s">{{ row.status }}</wa-tag>
+          {% endif %} {% if row.when %}
+          <p class="oam-muted">{{ row.when }}</p>
+          {% endif %}
+          <!-- A failure happens long after the form closed, so the way to reach us
+               travels with the row. -->
+          {% if row.failed %} {% if row.message %}
+          <p class="oam-muted">{{ row.message }}</p>
+          {% endif %} {{ support_html() | safe }} {% endif %} {% if row.warning %}
+          <p><wa-tag variant="warning" size="s">Warning</wa-tag> {{ row.warning }}</p>
+          {% endif %}
+        </td>
+        <td role="cell" class="oam-imagery-list__links">
+          {% if row.published %}
+          <a href="{{ main_site_url }}/browse?view=mine&selected_id={{ row.id | urlencode }}"
+            >View image</a
+          >
+          <a href="{{ item_url_base }}/{{ row.id | urlencode }}" target="_blank" rel="noreferrer"
+            >Open in STAC</a
+          >
+          {% endif %}
+        </td>
+        <td role="cell">
+          {% if row.can_edit %}
+          <a
+            class="oam-icon-link"
+            href="/imagery/{{ row.id | urlencode }}"
+            aria-label="Edit {{ row.title }}"
+          >
+            <svg
+              viewBox="0 0 24 24"
+              width="20"
+              height="20"
+              aria-hidden="true"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <path d="M12 20h9" />
+              <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
+            </svg>
+          </a>
+          {% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% endif %} {% if paging.last > 1 %}
+  <!-- Boosted links: htmx swaps the list and puts the page in the address bar. -->
+  <nav
+    class="oam-pager"
+    aria-label="Pages"
+    hx-boost="true"
+    hx-target="#imagery-list"
+    hx-swap="outerHTML"
+  >
+    {% if paging.page > 1 %}
+    <a href="/imagery?page={{ paging.page - 1 }}">Previous</a>
+    {% endif %} {% for number in page_numbers %} {% if number is none %}
+    <span aria-hidden="true">…</span>
+    {% elif number == paging.page %}
+    <span aria-current="page">{{ number }}</span>
+    {% else %}
+    <a href="/imagery?page={{ number }}">{{ number }}</a>
+    {% endif %} {% endfor %} {% if paging.page < paging.last %}
+    <a href="/imagery?page={{ paging.page + 1 }}">Next</a>
+    {% endif %}
+  </nav>
+  {% endif %} {% if rows %}
+  <p class="oam-muted oam-pager__count">
+    {{ paging.first_row }}-{{ paging.last_row }} of {{ paging.total }}
+  </p>
+  {% endif %} {% endif %}
+</div>

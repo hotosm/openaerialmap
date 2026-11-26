@@ -1,0 +1,12 @@
+{% extends "layout.html" %} {% block title %}Manage imagery - {{ app_name }}{% endblock %} {% block
+content %}
+<section class="oam-card">
+  {% with active_tab = "manage" %}{% include "partials/contribute_tabs.html" %}{% endwith %}
+  <h1 class="oam-visually-hidden">Manage imagery</h1>
+  <p class="oam-muted">
+    A published image is viewable straight away. The map and browser show it after the
+    global mosaic next rebuilds, which it does every 15 minutes.
+  </p>
+  {% include "partials/imagery_list.html" %}
+</section>
+{% endblock %}

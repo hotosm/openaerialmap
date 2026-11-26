@@ -207,6 +207,7 @@ def test_the_page_routes_are_registered():
     paths = {route.path for route in routes.imagery_router.routes}
 
     assert paths == {
+        "/imagery",
         "/imagery/{item_id:str}",
         "/imagery/{item_id:str}/owner",
         "/imagery/{item_id:str}/details",
