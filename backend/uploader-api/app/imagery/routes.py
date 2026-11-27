@@ -7,8 +7,9 @@ with who made it. The forms are HTMX, like the rest of the uploader (ADR
 """
 
 import logging
+import uuid
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Annotated, Any
 
 import psycopg
@@ -355,6 +356,8 @@ def _wants_list_only(request: Request) -> bool:
 
 _EDIT_DIALOG = "partials/dialog_edit.html"
 _TRANSFER_DIALOG = "partials/dialog_transfer.html"
+_UPLOAD_DIALOG = "partials/dialog_upload.html"
+_NO_UPLOAD = "No upload of yours has that id."
 
 
 @dataclass(frozen=True, slots=True)
@@ -517,6 +520,49 @@ async def transfer_dialog(
     return await _answer(request, auth_user, db, dialog)
 
 
+async def _own_upload(
+    db: AsyncConnection, upload_id: str, user_sub: str
+) -> DbUpload | None:
+    """Fetch the caller's upload, or None for an id that is not one of theirs."""
+    try:
+        upload_id = str(uuid.UUID(upload_id))
+    except ValueError:
+        # The column is a uuid, so anything else would fail the query.
+        return None
+    return await DbUpload.get_owned(db, upload_id, user_sub)
+
+
+def _upload_context(upload: DbUpload) -> dict[str, Any]:
+    """Build what the upload dialog shows: the row, how far it got, and when."""
+    created = upload.created_at.astimezone(UTC) if upload.created_at else None
+    return {
+        "upload": _upload_row(upload),
+        "steps": listing.upload_steps(upload.status),
+        "succeeded": upload.status == UploadStatus.SUCCEEDED,
+        "started": f"{_date_label(created)}, {created:%H:%M} UTC" if created else None,
+    }
+
+
+@get(
+    "/uploads/{upload_id:str}",
+    dependencies={"auth_user": Provide(get_optional_auth_user)},
+)
+async def upload_dialog(
+    upload_id: str, auth_user: object | None, db: AsyncConnection, request: Request
+) -> Template:
+    """Open the dialog that follows one of the caller's unpublished uploads."""
+    if auth_user is None:
+        return _signed_out()
+    upload = await _own_upload(db, upload_id, get_user_sub(auth_user))
+    if upload is None:
+        dialog = _Dialog(
+            _UPLOAD_DIALOG, _dialog_problem(_NO_UPLOAD), status.HTTP_404_NOT_FOUND
+        )
+    else:
+        dialog = _Dialog(_UPLOAD_DIALOG, _upload_context(upload))
+    return await _answer(request, auth_user, db, dialog)
+
+
 @post("/{item_id:str}/owner", status_code=status.HTTP_200_OK)
 async def transfer_imagery(
     item_id: str,
@@ -673,6 +719,7 @@ imagery_router = Router(
         manage_page,
         edit_dialog,
         transfer_dialog,
+        upload_dialog,
         transfer_imagery,
         save_details,
     ],

@@ -1,0 +1,65 @@
+<!-- Removes itself once closed; nothing inside raises the same event. -->
+<wa-dialog
+  open
+  class="oam-dialog"
+  hx-on:wa-after-hide="if (event.target === this) this.remove()"
+>
+  {% if dialog_problem %}
+  <span slot="label">Upload</span>
+  <wa-callout variant="{{ dialog_problem_variant }}">
+    <span>{{ dialog_problem }}</span>
+  </wa-callout>
+  {% else %}
+  <span slot="label"
+    >{{ upload.title }} {% if upload.failed %}<wa-tag variant="danger" size="s"
+      >{{ upload.status }}</wa-tag
+    >{% endif %}</span
+  >
+  <!-- Asks again only while the upload is processing; hx-select keeps the
+       dialog itself, so it does not close or animate on each answer. -->
+  <div
+    id="upload-detail"
+    {% if upload.pending %}hx-get="/imagery/uploads/{{ upload.id }}" hx-select="#upload-detail"
+    hx-target="this" hx-swap="outerHTML" hx-trigger="every 5s"{% endif %}
+  >
+    <dl class="oam-dialog-facts">
+      {% if started %}
+      <dt>Started</dt>
+      <dd>{{ started }}</dd>
+      {% endif %}
+      <dt>File</dt>
+      <dd>{{ upload.filename }}</dd>
+    </dl>
+    {% if steps %}
+    <ol class="oam-steps">
+      {% for step in steps %}
+      <li class="oam-steps__{{ step.state }}">
+        {{ step.label }}<span class="oam-visually-hidden">: {{ step.state }}</span>
+        {% if step.state == "current" and upload.message %}
+        <p class="oam-muted">{{ upload.message }}</p>
+        {% endif %}
+      </li>
+      {% endfor %}
+    </ol>
+    {% endif %} {% if upload.failed %}
+    <h3 class="oam-dialog-heading">Something went wrong</h3>
+    <pre class="oam-log">{{ upload.message or "No reason was recorded." }}</pre>
+    {{ support_html() | safe }} {% elif not steps and upload.message %}
+    <p>{{ upload.message }}</p>
+    {% endif %} {% if upload.warning %}
+    <p><wa-tag variant="warning" size="s">Warning</wa-tag> {{ upload.warning }}</p>
+    {% endif %} {% if succeeded %}
+    <div class="oam-actions">
+      <wa-button
+        variant="brand"
+        hx-get="/imagery/{{ upload.id }}"
+        hx-target="#imagery-dialog"
+        hx-swap="innerHTML"
+        >Edit imagery</wa-button
+      >
+    </div>
+    {% endif %}
+  </div>
+  {% endif %}
+  <wa-button slot="footer" appearance="outlined" data-dialog="close">Close</wa-button>
+</wa-dialog>

@@ -4,6 +4,7 @@ import re
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import psycopg
@@ -129,6 +130,31 @@ def published(monkeypatch):
 
 
 @pytest.fixture
+def own_uploads(monkeypatch):
+    """The uploads behind the detail dialog, by id; only their owner gets them."""
+    store = SimpleNamespace(uploads={}, asked=[])
+
+    async def get_owned(db, upload_id, user_sub):
+        store.asked.append(upload_id)
+        upload = store.uploads.get(upload_id)
+        return upload if upload and upload.user_sub == user_sub else None
+
+    monkeypatch.setattr(DbUpload, "get_owned", get_owned)
+    return store
+
+
+def _upload(account: dict, **fields) -> DbUpload:
+    return DbUpload(
+        id=str(uuid.uuid4()),
+        user_sub=account["sub"],
+        title="Ward 5",
+        filename="w.tif",
+        created_at=datetime(2026, 11, 26, 10, 35, tzinfo=UTC),
+        **fields,
+    )
+
+
+@pytest.fixture
 def client():
     return create_test_client(
         route_handlers=[
@@ -138,6 +164,7 @@ def client():
                     routes.manage_page,
                     routes.edit_dialog,
                     routes.transfer_dialog,
+                    routes.upload_dialog,
                 ],
                 dependencies={"db": Provide(_no_db, sync_to_thread=False)},
             )
@@ -424,3 +451,96 @@ def test_with_nobody_to_transfer_to_the_dialog_offers_a_way_back(
     assert "You do not belong to an organisation" in resp.text
     assert 'hx-get="/imagery/item-1"' in resp.text
     assert "hx-post" not in resp.text
+
+
+def test_an_upload_in_progress_shows_where_it_got_to(
+    client, account, signed_in, own_uploads
+):
+    signed_in(account)
+    upload = _upload(
+        account, status="Converting", message="Converting to Cloud-Optimized GeoTIFF…"
+    )
+    own_uploads.uploads[upload.id] = upload
+
+    with client:
+        resp = client.get(f"/imagery/uploads/{upload.id}", headers=_HTMX)
+
+    assert resp.status_code == status.HTTP_200_OK
+    assert _OPEN_DIALOG.search(resp.text)
+    assert "26 Nov 2026, 10:35 UTC" in resp.text
+    assert 'class="oam-steps__current"' in resp.text
+    assert "Converting to Cloud-Optimized GeoTIFF…" in resp.text
+    # It keeps asking until the upload stops, without reopening the dialog.
+    assert 'hx-trigger="every 5s"' in resp.text
+    assert 'hx-select="#upload-detail"' in resp.text
+
+
+def test_a_failed_upload_says_what_went_wrong(client, account, signed_in, own_uploads):
+    signed_in(account)
+    upload = _upload(
+        account, status="Failed", message="The GeoTIFF has no georeferencing."
+    )
+    own_uploads.uploads[upload.id] = upload
+
+    with client:
+        resp = client.get(f"/imagery/uploads/{upload.id}", headers=_HTMX)
+
+    assert "Something went wrong" in resp.text
+    assert "The GeoTIFF has no georeferencing." in resp.text
+    assert "oam-steps" not in resp.text
+    assert "every 5s" not in resp.text
+
+
+def test_a_published_upload_leads_to_its_edit_dialog(
+    client, account, signed_in, own_uploads
+):
+    signed_in(account)
+    upload = _upload(account, status="Succeeded")
+    own_uploads.uploads[upload.id] = upload
+
+    with client:
+        resp = client.get(f"/imagery/uploads/{upload.id}", headers=_HTMX)
+
+    assert f'hx-get="/imagery/{upload.id}"' in resp.text
+    assert "Edit imagery" in resp.text
+    assert "every 5s" not in resp.text
+
+
+@pytest.mark.parametrize("whose", ["someone else", "nobody", "not a uuid"])
+def test_an_upload_that_is_not_yours_is_not_found(
+    client, account, signed_in, own_uploads, whose
+):
+    signed_in(account)
+    upload = _upload({"sub": "hotosm|someone-else"}, status="Failed")
+    own_uploads.uploads[upload.id] = upload
+    upload_id = {
+        "someone else": upload.id,
+        "nobody": str(uuid.uuid4()),
+        "not a uuid": "not-a-uuid",
+    }[whose]
+
+    with client:
+        resp = client.get(f"/imagery/uploads/{upload_id}", headers=_HTMX)
+
+    assert resp.status_code == status.HTTP_404_NOT_FOUND
+    assert "No upload of yours has that id." in resp.text
+    # An id the uuid column would refuse never reaches the database.
+    assert "not-a-uuid" not in own_uploads.asked
+
+
+def test_the_upload_route_is_not_taken_for_an_item(
+    client, account, signed_in, member_of, own_uploads, imagery
+):
+    signed_in(account)
+    member_of()
+    upload = _upload(account, status="Validating")
+    own_uploads.uploads[upload.id] = upload
+
+    with client:
+        resp = client.get(f"/imagery/uploads/{upload.id}")
+
+    assert resp.status_code == status.HTTP_200_OK
+    assert "No published imagery has that id." not in resp.text
+    assert "Check the imagery" in resp.text
+    # A page load puts the list behind the dialog.
+    assert "oam-tabs" in resp.text

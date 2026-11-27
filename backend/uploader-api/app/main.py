@@ -49,6 +49,8 @@ _HEALTHCHECK_PATHS = ("/__lbheartbeat__", "/__heartbeat__")
 
 # Successful upload-list polls are routine noise.
 _POLLED_PATHS = ("/imagery", "/uploads/anonymous")
+# The upload dialog asks for itself every few seconds while it is open.
+_POLLED_PREFIXES = ("/imagery/uploads/",)
 
 # A prefill link can carry a presigned source_url, which has no business in a
 # log. The page prefers the URL fragment, which never reaches us at all.
@@ -70,7 +72,8 @@ class _AccessLogFilter(logging.Filter):
             succeeded = str(status_code).startswith(("2", "3"))
             if succeeded and path in _HEALTHCHECK_PATHS:
                 return False
-            polled = path.split("?", maxsplit=1)[0] in _POLLED_PATHS
+            bare = path.split("?", maxsplit=1)[0]
+            polled = bare in _POLLED_PATHS or bare.startswith(_POLLED_PREFIXES)
             if succeeded and method == "GET" and polled:
                 return False
             redacted = redact_query_string(path)
