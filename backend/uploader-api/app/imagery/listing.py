@@ -7,6 +7,8 @@ until it runs out, then carries on from the catalogue.
 from dataclasses import dataclass
 from math import ceil
 
+from app.db.models import UploadStatus
+
 # Enough to scan at a glance, few enough that the thumbnails load quickly.
 PAGE_SIZE = 20
 
@@ -74,3 +76,41 @@ def page_numbers(page: int, last: int) -> list[int | None]:
         numbers.append(number)
         previous = number
     return numbers
+
+
+@dataclass(frozen=True, slots=True)
+class Step:
+    """One stage of an upload as its dialog shows it: done, current or to do."""
+
+    label: str
+    state: str
+
+
+# The pipeline reports more statuses than a contributor needs to tell apart.
+_STEPS = (
+    ("Upload the file", {UploadStatus.INITIATED, UploadStatus.PROCESSING}),
+    (
+        "Check the imagery",
+        {UploadStatus.FETCHING, UploadStatus.DOWNLOADING, UploadStatus.VALIDATING},
+    ),
+    ("Convert", {UploadStatus.CONVERTING, UploadStatus.UPLOADING}),
+    ("Publish", {UploadStatus.REGISTERING}),
+)
+
+
+def upload_steps(status: str | None) -> list[Step] | None:
+    """Place an upload's status among the steps, or None when it has no place.
+
+    A failure overwrites the status it failed in, so there is no step to mark.
+    """
+    if status == UploadStatus.SUCCEEDED:
+        return [Step(label, "done") for label, _ in _STEPS]
+    current = next(
+        (i for i, (_, statuses) in enumerate(_STEPS) if status in statuses), None
+    )
+    if current is None:
+        return None
+    return [
+        Step(label, "done" if i < current else "current" if i == current else "todo")
+        for i, (label, _) in enumerate(_STEPS)
+    ]

@@ -2,7 +2,8 @@
 
 import pytest
 
-from app.imagery.listing import PAGE_SIZE, page_numbers, window
+from app.db.models import TERMINAL_STATUSES, UploadStatus
+from app.imagery.listing import PAGE_SIZE, page_numbers, upload_steps, window
 
 
 def test_uploads_come_first_and_items_fill_the_page():
@@ -63,3 +64,45 @@ def test_the_rows_shown_are_counted_across_both_sources():
 )
 def test_the_pager_links_the_ends_and_the_neighbours(page, last, expected):
     assert page_numbers(page, last) == expected
+
+
+@pytest.mark.parametrize(
+    ("status", "current"),
+    [
+        ("Initiated", "Upload the file"),
+        ("Processing", "Upload the file"),
+        ("Fetching", "Check the imagery"),
+        ("Downloading", "Check the imagery"),
+        ("Validating", "Check the imagery"),
+        ("Converting", "Convert"),
+        ("Uploading", "Convert"),
+        ("Registering", "Publish"),
+    ],
+)
+def test_each_processing_status_marks_its_step(status, current):
+    steps = upload_steps(status)
+
+    assert [step.label for step in steps if step.state == "current"] == [current]
+
+
+def test_steps_before_the_current_one_are_done_and_after_it_to_do():
+    states = [step.state for step in upload_steps("Converting")]
+
+    assert states == ["done", "done", "current", "todo"]
+
+
+def test_published_imagery_has_every_step_done():
+    assert {step.state for step in upload_steps("Succeeded")} == {"done"}
+
+
+@pytest.mark.parametrize("status", ["Failed", "Error", "Aborted", "Uploaded", None])
+def test_an_upload_that_stopped_has_no_step_to_mark(status):
+    # A failure overwrites the status it failed in.
+    assert upload_steps(status) is None
+
+
+def test_every_status_still_processing_has_a_step():
+    """A status the workflow starts reporting must not leave the dialog blank."""
+    for status in UploadStatus:
+        if status not in TERMINAL_STATUSES:
+            assert upload_steps(status) is not None, status
