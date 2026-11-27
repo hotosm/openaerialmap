@@ -1,7 +1,9 @@
-<!-- Asks again only while something on this page is still processing. -->
+<!-- Asks again after a dialog changes imagery, and every few seconds while
+     something on this page is still processing. -->
 <div
   id="imagery-list"
-  {% if pending %}hx-get="/imagery?page={{ paging.page }}" hx-trigger="every 5s" hx-swap="outerHTML"{% endif %}
+  {% if paging %}hx-get="/imagery?page={{ paging.page }}" hx-swap="outerHTML"
+  hx-trigger="imagery-changed from:body{% if pending %}, every 5s{% endif %}"{% endif %}
 >
   {% if problem %}
   <wa-callout variant="{{ problem_variant }}">
@@ -56,19 +58,22 @@
         <td role="cell" data-label="Status">
           {% if row.published %}
           <wa-tag variant="success" size="s">Published</wa-tag>
-          {% elif row.failed %}
-          <wa-tag variant="danger" size="s">{{ row.status }}</wa-tag>
           {% else %}
-          <wa-tag variant="neutral" size="s">{{ row.status }}</wa-tag>
+          <!-- How far it got, or what went wrong, opens over the list. -->
+          <button
+            type="button"
+            class="oam-status-button"
+            hx-get="/imagery/uploads/{{ row.id | urlencode }}"
+            hx-target="#imagery-dialog"
+            hx-swap="innerHTML"
+            aria-label="Show the progress of {{ row.title }}"
+          >
+            <wa-tag variant="{{ 'danger' if row.failed else 'neutral' }}" size="s"
+              >{{ row.status }}</wa-tag
+            >
+          </button>
           {% endif %} {% if row.when %}
           <p class="oam-muted">{{ row.when }}</p>
-          {% endif %}
-          <!-- A failure happens long after the form closed, so the way to reach us
-               travels with the row. -->
-          {% if row.failed %} {% if row.message %}
-          <p class="oam-muted">{{ row.message }}</p>
-          {% endif %} {{ support_html() | safe }} {% endif %} {% if row.warning %}
-          <p><wa-tag variant="warning" size="s">Warning</wa-tag> {{ row.warning }}</p>
           {% endif %}
         </td>
         <td role="cell" class="oam-imagery-list__links">
@@ -86,6 +91,9 @@
           <a
             class="oam-icon-link"
             href="/imagery/{{ row.id | urlencode }}"
+            hx-get="/imagery/{{ row.id | urlencode }}"
+            hx-target="#imagery-dialog"
+            hx-swap="innerHTML"
             aria-label="Edit {{ row.title }}"
           >
             <svg

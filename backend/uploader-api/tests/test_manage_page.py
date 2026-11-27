@@ -205,7 +205,7 @@ def test_unpublished_uploads_come_before_published_imagery(
     assert "ward5.tif" in resp.text
     assert 'href="/imagery/ward-5"' in resp.text
     # Something is still processing, so the list asks again.
-    assert 'hx-trigger="every 5s"' in resp.text
+    assert "every 5s" in resp.text
 
 
 def test_a_list_with_nothing_processing_is_not_polled(
@@ -544,3 +544,31 @@ def test_the_upload_route_is_not_taken_for_an_item(
     assert "Check the imagery" in resp.text
     # A page load puts the list behind the dialog.
     assert "oam-tabs" in resp.text
+
+
+def test_the_list_opens_its_dialogs_and_follows_their_changes(
+    client, account, signed_in, member_of, imagery
+):
+    signed_in(account)
+    member_of()
+    failed = DbUpload(
+        id=str(uuid.uuid4()),
+        title="Broke",
+        filename="b.tif",
+        status="Failed",
+        message="The GeoTIFF has no georeferencing.",
+    )
+    imagery["uploads"] = [failed]
+    imagery["items"] = [_item("ward-5", account["sub"])]
+
+    with client:
+        resp = client.get("/imagery")
+
+    assert f'hx-get="/imagery/uploads/{failed.id}"' in resp.text
+    assert 'hx-get="/imagery/ward-5"' in resp.text
+    assert 'hx-target="#imagery-dialog"' in resp.text
+    # Asks again after a dialog changes imagery, even with nothing processing.
+    assert "imagery-changed from:body" in resp.text
+    assert "every 5s" not in resp.text
+    # The reason for a failure is in its dialog now, not the row.
+    assert "The GeoTIFF has no georeferencing." not in resp.text
