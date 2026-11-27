@@ -572,3 +572,27 @@ def test_the_list_opens_its_dialogs_and_follows_their_changes(
     assert "every 5s" not in resp.text
     # The reason for a failure is in its dialog now, not the row.
     assert "The GeoTIFF has no georeferencing." not in resp.text
+
+
+def test_buttons_inside_a_form_do_not_inherit_what_it_disables(
+    client, account, signed_in, member_of, published
+):
+    """htmx 2 hands hx-disabled-elt down to a form's buttons.
+
+    "find wa-button" from inside a button finds nothing, and htmx then fails the
+    button's own request, so Transfer and Cancel would do nothing.
+    """
+    signed_in(account)
+    member_of(organisations.Organisation(id="org-1", name="Mappers", role="manager"))
+    published(account["sub"])
+
+    with client:
+        dialogs = [
+            client.get(path, headers=_HTMX).text
+            for path in ("/imagery/item-1", "/imagery/item-1/transfer")
+        ]
+
+    forms = [f for html in dialogs for f in re.findall(r"<form\b[^>]*>", html)]
+    assert len(forms) == 2
+    for form in forms:
+        assert 'hx-disinherit="hx-disabled-elt"' in form

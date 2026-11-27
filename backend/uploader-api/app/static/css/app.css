@@ -474,6 +474,11 @@ hotosm-auth {
   --width: 34rem;
 }
 
+/* A save or transfer notice sits above the form it answers, not against it. */
+.oam-dialog wa-callout {
+  margin-bottom: 1rem;
+}
+
 .oam-dialog-facts {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
@@ -536,7 +541,7 @@ hotosm-auth {
   text-align: center;
 }
 
-.oam-steps__done::before {
+.oam-steps li.oam-steps__done::before {
   content: "✓";
   border-color: var(--wa-color-success-fill-loud, #1e7a3c);
   background: var(--wa-color-success-fill-loud, #1e7a3c);
@@ -547,7 +552,7 @@ hotosm-auth {
   font-weight: var(--hot-font-weight-semibold);
 }
 
-.oam-steps__current::before {
+.oam-steps li.oam-steps__current::before {
   border-color: var(--oam-red);
   border-width: 0.1875rem;
 }
