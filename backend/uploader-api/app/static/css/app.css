@@ -580,15 +580,25 @@ hotosm-auth {
 }
 
 .oam-col--imagery {
-  width: 28%;
+  width: 26%;
 }
 
 .oam-col--links {
-  width: 15%;
+  width: 17%;
 }
 
 .oam-col--edit {
   width: 3rem;
+}
+
+/* Most published imagery has no filename to show, and a failure's message and
+   support line sit under its status, so Status takes the width File gives up. */
+.oam-imagery-list .oam-col--file {
+  width: 14%;
+}
+
+.oam-imagery-list .oam-col--status {
+  width: 26%;
 }
 
 .oam-imagery-list__thumb {
@@ -602,6 +612,18 @@ hotosm-auth {
 
 .oam-imagery-list__links a {
   display: block;
+  white-space: nowrap;
+}
+
+/* A cell's lines read as one block; paragraph margins would space them apart. */
+.oam-imagery-list td > p {
+  margin: 0;
+}
+
+/* The pencil acts on the whole row, so it sits in the middle of it. */
+.oam-imagery-list__edit {
+  text-align: center;
+  vertical-align: middle;
 }
 
 .oam-icon-link {
