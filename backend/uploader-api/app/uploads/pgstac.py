@@ -112,34 +112,46 @@ async def _get_item(conn: psycopg.AsyncConnection, item_id: str) -> dict | None:
     return row[0] if row else None
 
 
-async def count_owned(owner_ids: list[str]) -> int:
-    """Count the Items of the configured collection that any of `owner_ids` own."""
+# Imagery is listed for its owners, and imagery nobody owns for whoever uploaded
+# it: only HOT accounts get an owner, and older Items carry only the uploader.
+_OWNED = """
+    collection = %(collection)s
+    AND (
+        content->'properties'->>'oam:owner_id' = ANY(%(owners)s)
+        OR (
+            content->'properties'->>'oam:owner_id' IS NULL
+            AND content->'properties'->>'oam:uploader_id' = %(uploader)s
+        )
+    )
+"""
+
+
+async def count_owned(owner_ids: list[str], uploader_id: str) -> int:
+    """Count the Items `owner_ids` own, and the unowned ones `uploader_id` sent."""
     async with await psycopg.AsyncConnection.connect(settings.PGSTAC_DB_URL) as conn:
         cur = await conn.execute(
-            """
-            SELECT count(*) FROM pgstac.items
-            WHERE collection = %(collection)s
-              AND content->'properties'->>'oam:owner_id' = ANY(%(owners)s);
-            """,
-            {"collection": settings.STAC_COLLECTION, "owners": owner_ids},
+            f"SELECT count(*) FROM pgstac.items WHERE {_OWNED};",
+            {
+                "collection": settings.STAC_COLLECTION,
+                "owners": owner_ids,
+                "uploader": uploader_id,
+            },
         )
         row = await cur.fetchone()
         return row[0]
 
 
 async def owned_items(
-    owner_ids: list[str], *, limit: int, offset: int
+    owner_ids: list[str], uploader_id: str, *, limit: int, offset: int
 ) -> list[dict[str, Any]]:
-    """Return a page of the Items any of `owner_ids` own, newest published first.
+    """Return a page of the Items `count_owned` counts, newest published first.
 
     An offset, not pgstac's search tokens: the Manage page links to page numbers.
     """
     async with await psycopg.AsyncConnection.connect(settings.PGSTAC_DB_URL) as conn:
         cur = await conn.execute(
-            """
-            SELECT pgstac.content_hydrate(i) FROM pgstac.items i
-            WHERE collection = %(collection)s
-              AND content->'properties'->>'oam:owner_id' = ANY(%(owners)s)
+            f"""
+            SELECT pgstac.content_hydrate(i) FROM pgstac.items i WHERE {_OWNED}
             ORDER BY content->'properties'->>'created' DESC NULLS LAST,
                      datetime DESC, id
             LIMIT %(limit)s OFFSET %(offset)s;
@@ -147,6 +159,7 @@ async def owned_items(
             {
                 "collection": settings.STAC_COLLECTION,
                 "owners": owner_ids,
+                "uploader": uploader_id,
                 "limit": limit,
                 "offset": offset,
             },

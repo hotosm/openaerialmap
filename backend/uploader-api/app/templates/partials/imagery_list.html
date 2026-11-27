@@ -1,8 +1,9 @@
 <!-- Asks again after a dialog changes imagery, and every few seconds while
-     something on this page is still processing. -->
+     something on this page is still processing. The refresh=1 keeps these
+     out of the access log; a visit to the page stays in it. -->
 <div
   id="imagery-list"
-  {% if paging %}hx-get="/imagery?page={{ paging.page }}" hx-swap="outerHTML"
+  {% if paging %}hx-get="/imagery?page={{ paging.page }}&refresh=1" hx-swap="outerHTML"
   hx-trigger="imagery-changed from:body{% if pending %}, every 5s{% endif %}"{% endif %}
 >
   {% if problem %}

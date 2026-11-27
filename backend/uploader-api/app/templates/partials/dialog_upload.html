@@ -6,22 +6,27 @@
 >
   {% if dialog_problem %}
   <span slot="label">Upload</span>
-  <wa-callout variant="{{ dialog_problem_variant }}">
-    <span>{{ dialog_problem }}</span>
-  </wa-callout>
+  <!-- In the refreshed part too: an upload gone mid-refresh says so, not blank. -->
+  <div id="upload-detail">
+    <wa-callout variant="{{ dialog_problem_variant }}">
+      <span>{{ dialog_problem }}</span>
+    </wa-callout>
+  </div>
   {% else %}
-  <span slot="label"
-    >{{ upload.title }} {% if upload.failed %}<wa-tag variant="danger" size="s"
-      >{{ upload.status }}</wa-tag
-    >{% endif %}</span
-  >
+  <span slot="label">{{ upload.title }}</span>
   <!-- Asks again only while the upload is processing; hx-select keeps the
-       dialog itself, so it does not close or animate on each answer. -->
+       dialog itself, so it does not close or animate on each answer. The
+       refresh=1 keeps these out of the access log. -->
   <div
     id="upload-detail"
-    {% if upload.pending %}hx-get="/imagery/uploads/{{ upload.id }}" hx-select="#upload-detail"
-    hx-target="this" hx-swap="outerHTML" hx-trigger="every 5s"{% endif %}
+    {% if upload.pending %}hx-get="/imagery/uploads/{{ upload.id }}?refresh=1"
+    hx-select="#upload-detail" hx-target="this" hx-swap="outerHTML"
+    hx-trigger="every 5s"{% endif %}
   >
+    <!-- In the refreshed part, so a failure that lands while open shows. -->
+    {% if upload.failed %}
+    <p><wa-tag variant="danger" size="s">{{ upload.status }}</wa-tag></p>
+    {% endif %}
     <dl class="oam-dialog-facts">
       {% if started %}
       <dt>Started</dt>

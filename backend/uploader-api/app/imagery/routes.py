@@ -13,13 +13,14 @@ from datetime import UTC, datetime
 from typing import Annotated, Any
 
 import psycopg
-from litestar import Request, Router, get, post
+from litestar import Request, Response, Router, get, post
 from litestar import status_codes as status
+from litestar.datastructures import CacheControlHeader
 from litestar.di import Provide
 from litestar.enums import RequestEncodingType
 from litestar.exceptions import HTTPException
 from litestar.params import Body, FromQuery
-from litestar.plugins.htmx import HTMXTemplate
+from litestar.plugins.htmx import ClientRefresh, HTMXTemplate
 from litestar.response import Template
 from psycopg import AsyncConnection
 from pydantic import BaseModel, Field, ValidationError
@@ -55,7 +56,10 @@ from app.uploads.schemas import MAX_METADATA_VALUE_LENGTH
 log = logging.getLogger(__name__)
 
 OWNER_FIELD = "oam:owner_id"
-_CHANGED_MEANWHILE = "This imagery changed meanwhile. Reload the page and try again."
+_CHANGED_MEANWHILE = (
+    "This imagery changed meanwhile. Close this dialog and open it again to see "
+    "the latest values."
+)
 _NOT_FOUND = "No published imagery has that id."
 
 
@@ -337,8 +341,10 @@ def _item_row(
         "filename": filenames.get(item["id"]),
         "pending": False,
         "when": _date(props.get("created")),
-        # The caller's own imagery needs no name; an organisation's does.
-        "owner_name": None if owner == user_sub else _owner_name(owner, user_sub, orgs),
+        # The caller's own imagery needs no name, nor does imagery nobody owns.
+        "owner_name": _owner_name(owner, user_sub, orgs)
+        if owner and owner != user_sub
+        else None,
         "can_edit": organisations.can_edit(owner, user_sub, orgs),
     }
 
@@ -354,6 +360,8 @@ def _wants_list_only(request: Request) -> bool:
     )
 
 
+# One URL answers a whole page or a fragment of it, so neither may be cached.
+_NO_STORE = CacheControlHeader(no_store=True)
 _EDIT_DIALOG = "partials/dialog_edit.html"
 _TRANSFER_DIALOG = "partials/dialog_transfer.html"
 _UPLOAD_DIALOG = "partials/dialog_upload.html"
@@ -373,7 +381,14 @@ def _dialog_problem(detail: str) -> dict[str, str]:
     return {"dialog_problem": detail, "dialog_problem_variant": "danger"}
 
 
-def _signed_out() -> Template:
+def _signed_out(request: Request) -> Response:
+    """Ask the caller to sign in, reloading the page if htmx asked for a part.
+
+    A session can lapse while Manage is open, and the signed-out page pasted
+    into the list or a dialog would nest a second page inside the first.
+    """
+    if _wants_list_only(request):
+        return ClientRefresh()
     return HTMXTemplate(
         template_name="imagery_list.html",
         context={
@@ -401,10 +416,15 @@ async def _list(
 
     uploads_count = await DbUpload.count_unpublished(db, user_sub)
     try:
-        paging = listing.window(page, uploads_count, await pgstac.count_owned(owners))
+        paging = listing.window(
+            page, uploads_count, await pgstac.count_owned(owners, user_sub)
+        )
         items = (
             await pgstac.owned_items(
-                owners, limit=paging.items_limit, offset=paging.items_offset
+                owners,
+                user_sub,
+                limit=paging.items_limit,
+                offset=paging.items_offset,
             )
             if paging.items_limit
             else []
@@ -460,16 +480,20 @@ async def _answer(
     )
 
 
-@get("/", dependencies={"auth_user": Provide(get_optional_auth_user)})
+@get(
+    "/",
+    dependencies={"auth_user": Provide(get_optional_auth_user)},
+    cache_control=_NO_STORE,
+)
 async def manage_page(
     auth_user: object | None,
     db: AsyncConnection,
     request: Request,
     page: FromQuery[str] = "1",
-) -> Template:
+) -> Response:
     """List the caller's imagery: unpublished uploads first, then published Items."""
     if auth_user is None:
-        return _signed_out()
+        return _signed_out(request)
     context, status_code = await _list(auth_user, db, request, page)
     return HTMXTemplate(
         template_name="partials/imagery_list.html"
@@ -480,13 +504,17 @@ async def manage_page(
     )
 
 
-@get("/{item_id:str}", dependencies={"auth_user": Provide(get_optional_auth_user)})
+@get(
+    "/{item_id:str}",
+    dependencies={"auth_user": Provide(get_optional_auth_user)},
+    cache_control=_NO_STORE,
+)
 async def edit_dialog(
     item_id: str, auth_user: object | None, db: AsyncConnection, request: Request
-) -> Template:
+) -> Response:
     """Open the dialog to correct a published Item, over the Manage list."""
     if auth_user is None:
-        return _signed_out()
+        return _signed_out(request)
     try:
         item, _ = await _editable_item(item_id, auth_user, request)
     except HTTPException as err:
@@ -502,13 +530,14 @@ async def edit_dialog(
 @get(
     "/{item_id:str}/transfer",
     dependencies={"auth_user": Provide(get_optional_auth_user)},
+    cache_control=_NO_STORE,
 )
 async def transfer_dialog(
     item_id: str, auth_user: object | None, db: AsyncConnection, request: Request
-) -> Template:
+) -> Response:
     """Open the dialog to hand a published Item to another owner."""
     if auth_user is None:
-        return _signed_out()
+        return _signed_out(request)
     try:
         item, orgs = await _editable_item(item_id, auth_user, request)
     except HTTPException as err:
@@ -546,13 +575,14 @@ def _upload_context(upload: DbUpload) -> dict[str, Any]:
 @get(
     "/uploads/{upload_id:str}",
     dependencies={"auth_user": Provide(get_optional_auth_user)},
+    cache_control=_NO_STORE,
 )
 async def upload_dialog(
     upload_id: str, auth_user: object | None, db: AsyncConnection, request: Request
-) -> Template:
+) -> Response:
     """Open the dialog that follows one of the caller's unpublished uploads."""
     if auth_user is None:
-        return _signed_out()
+        return _signed_out(request)
     upload = await _own_upload(db, upload_id, get_user_sub(auth_user))
     if upload is None:
         dialog = _Dialog(

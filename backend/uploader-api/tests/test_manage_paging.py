@@ -70,7 +70,7 @@ def test_the_pager_links_the_ends_and_the_neighbours(page, last, expected):
     ("status", "current"),
     [
         ("Initiated", "Upload the file"),
-        ("Processing", "Upload the file"),
+        ("Processing", "Check the imagery"),
         ("Fetching", "Check the imagery"),
         ("Downloading", "Check the imagery"),
         ("Validating", "Check the imagery"),

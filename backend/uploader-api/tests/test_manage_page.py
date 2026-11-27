@@ -87,7 +87,13 @@ def member_of(monkeypatch):
 @pytest.fixture
 def imagery(monkeypatch):
     """Both sources faked: upload rows and catalogue Items, in list order."""
-    state = {"uploads": [], "items": [], "filenames": {}, "owners": None}
+    state = {
+        "uploads": [],
+        "items": [],
+        "filenames": {},
+        "owners": None,
+        "uploader": None,
+    }
 
     async def count_unpublished(db, user_sub):
         return len(state["uploads"])
@@ -98,11 +104,11 @@ def imagery(monkeypatch):
     async def filenames(db, ids):
         return {i: name for i, name in state["filenames"].items() if i in ids}
 
-    async def count_owned(owner_ids):
-        state["owners"] = owner_ids
+    async def count_owned(owner_ids, uploader_id):
+        state["owners"], state["uploader"] = owner_ids, uploader_id
         return len(state["items"])
 
-    async def owned_items(owner_ids, *, limit, offset):
+    async def owned_items(owner_ids, uploader_id, *, limit, offset):
         return state["items"][offset : offset + limit]
 
     monkeypatch.setattr(DbUpload, "count_unpublished", count_unpublished)
@@ -311,7 +317,7 @@ def test_a_catalogue_that_does_not_answer_is_a_503(
     signed_in(account)
     member_of()
 
-    async def down(owner_ids):
+    async def down(owner_ids, uploader_id):
         raise psycopg.OperationalError("connection refused")
 
     monkeypatch.setattr(pgstac, "count_owned", down)
@@ -473,6 +479,8 @@ def test_an_upload_in_progress_shows_where_it_got_to(
     # It keeps asking until the upload stops, without reopening the dialog.
     assert 'hx-trigger="every 5s"' in resp.text
     assert 'hx-select="#upload-detail"' in resp.text
+    assert f'hx-get="/imagery/uploads/{upload.id}?refresh=1"' in resp.text
+    assert resp.headers["cache-control"] == "no-store"
 
 
 def test_a_failed_upload_says_what_went_wrong(client, account, signed_in, own_uploads):
@@ -487,6 +495,9 @@ def test_a_failed_upload_says_what_went_wrong(client, account, signed_in, own_up
 
     assert "Something went wrong" in resp.text
     assert "The GeoTIFF has no georeferencing." in resp.text
+    # In the body a refresh swaps, so a failure that lands while open shows.
+    body = resp.text[resp.text.index('id="upload-detail"') :]
+    assert '<wa-tag variant="danger"' in body
     assert "oam-steps" not in resp.text
     assert "every 5s" not in resp.text
 
@@ -524,6 +535,8 @@ def test_an_upload_that_is_not_yours_is_not_found(
 
     assert resp.status_code == status.HTTP_404_NOT_FOUND
     assert "No upload of yours has that id." in resp.text
+    # A refresh that finds nothing still has a body to swap in.
+    assert 'id="upload-detail"' in resp.text
     # An id the uuid column would refuse never reaches the database.
     assert "not-a-uuid" not in own_uploads.asked
 
@@ -567,6 +580,7 @@ def test_the_list_opens_its_dialogs_and_follows_their_changes(
     assert f'hx-get="/imagery/uploads/{failed.id}"' in resp.text
     assert 'hx-get="/imagery/ward-5"' in resp.text
     assert 'hx-target="#imagery-dialog"' in resp.text
+    assert 'hx-get="/imagery?page=1&refresh=1"' in resp.text
     # Asks again after a dialog changes imagery, even with nothing processing.
     assert "imagery-changed from:body" in resp.text
     assert "every 5s" not in resp.text
@@ -596,3 +610,54 @@ def test_buttons_inside_a_form_do_not_inherit_what_it_disables(
     assert len(forms) == 2
     for form in forms:
         assert 'hx-disinherit="hx-disabled-elt"' in form
+
+
+def test_an_expired_session_reloads_the_page_instead_of_nesting_it(
+    client, signed_in, imagery
+):
+    signed_in(None)
+
+    with client:
+        refresh = client.get("/imagery?page=1&refresh=1", headers=_HTMX)
+        dialog = client.get("/imagery/item-1", headers=_HTMX)
+        page = client.get("/imagery")
+
+    for resp in (refresh, dialog):
+        assert resp.headers.get("HX-Refresh") == "true"
+        assert "oam-tabs" not in resp.text
+    # A page load still says why.
+    assert page.status_code == status.HTTP_401_UNAUTHORIZED
+    assert "Sign in to manage your imagery." in page.text
+
+
+def test_imagery_with_no_owner_is_listed_for_whoever_uploaded_it(
+    client, account, signed_in, member_of, imagery
+):
+    signed_in(account)
+    member_of()
+    item = _item("legacy-item", account["sub"])
+    del item["properties"][OWNER_FIELD]
+    item["properties"]["oam:uploader_id"] = account["sub"]
+    imagery["items"] = [item]
+
+    with client:
+        resp = client.get("/imagery")
+
+    assert imagery["uploader"] == account["sub"]
+    assert "legacy-item" in resp.text
+    # Nobody owns it, so nobody may edit it, and no owner is named.
+    assert 'href="/imagery/legacy-item"' not in resp.text
+    assert "nobody" not in resp.text
+
+
+def test_manage_answers_are_never_cached(
+    client, account, signed_in, member_of, imagery, published
+):
+    """The same URL answers a page or a fragment, so a cached one could be wrong."""
+    signed_in(account)
+    member_of()
+    imagery["items"] = [published(account["sub"])]
+
+    with client:
+        for path in ("/imagery", "/imagery/item-1", "/imagery/item-1/transfer"):
+            assert client.get(path).headers["cache-control"] == "no-store", path

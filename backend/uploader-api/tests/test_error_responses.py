@@ -97,9 +97,12 @@ def _access_record(method: str, path: str, status_code: int) -> logging.LogRecor
 @pytest.mark.parametrize(
     ("method", "path", "status_code", "logged"),
     [
-        ("GET", "/imagery?page=2", 200, False),
+        ("GET", "/imagery?page=2&refresh=1", 200, False),
+        ("GET", "/imagery?page=2", 200, True),
+        ("GET", "/imagery", 200, True),
         ("GET", "/uploads/anonymous?ids=1,2", 200, False),
-        ("GET", "/imagery/uploads/3f1c?x=1", 200, False),
+        ("GET", "/imagery/uploads/3f1c?refresh=1", 200, False),
+        ("GET", "/imagery/uploads/3f1c", 200, True),
         ("GET", "/imagery/item-1", 200, True),
         ("GET", "/__lbheartbeat__", 200, False),
         ("GET", "/imagery", 500, True),

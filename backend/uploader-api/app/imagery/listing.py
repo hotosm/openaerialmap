@@ -87,11 +87,17 @@ class Step:
 
 
 # The pipeline reports more statuses than a contributor needs to tell apart.
+# Processing is set once the file is in and queued, so it starts the checks.
 _STEPS = (
-    ("Upload the file", {UploadStatus.INITIATED, UploadStatus.PROCESSING}),
+    ("Upload the file", {UploadStatus.INITIATED}),
     (
         "Check the imagery",
-        {UploadStatus.FETCHING, UploadStatus.DOWNLOADING, UploadStatus.VALIDATING},
+        {
+            UploadStatus.PROCESSING,
+            UploadStatus.FETCHING,
+            UploadStatus.DOWNLOADING,
+            UploadStatus.VALIDATING,
+        },
     ),
     ("Convert", {UploadStatus.CONVERTING, UploadStatus.UPLOADING}),
     ("Publish", {UploadStatus.REGISTERING}),

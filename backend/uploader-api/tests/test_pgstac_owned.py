@@ -49,16 +49,18 @@ def catalogue(monkeypatch):
 @pytest.mark.asyncio
 async def test_the_count_and_the_page_filter_the_same_owners(catalogue):
     catalogue.rows = [(45,)]
-    assert await pgstac.count_owned(_OWNERS) == 45
+    assert await pgstac.count_owned(_OWNERS, "hotosm|me") == 45
 
     catalogue.rows = [({"id": "a"},), ({"id": "b"},)]
-    items = await pgstac.owned_items(_OWNERS, limit=20, offset=40)
+    items = await pgstac.owned_items(_OWNERS, "hotosm|me", limit=20, offset=40)
 
     assert [item["id"] for item in items] == ["a", "b"]
     (_, count_params), (page_sql, page_params) = catalogue.queries
     for params in (count_params, page_params):
         assert params["owners"] == _OWNERS
         assert params["collection"] == settings.STAC_COLLECTION
+        # Imagery nobody owns yet is still its uploader's to see.
+        assert params["uploader"] == "hotosm|me"
     assert (page_params["limit"], page_params["offset"]) == (20, 40)
     # Hydrated, or the Items lack what pgstac keeps on the collection.
     assert "pgstac.content_hydrate" in page_sql
