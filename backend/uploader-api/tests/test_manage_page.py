@@ -1,5 +1,6 @@
 """The Manage tab: the caller's imagery, unpublished uploads first."""
 
+import re
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
@@ -27,6 +28,8 @@ from app.main import _configure_templates, _htmx_exception_handler
 from app.uploads import pgstac
 
 _HTMX = {"HX-Request": "true"}
+# A dialog the server sends already open, however the template wraps it.
+_OPEN_DIALOG = re.compile(r"<wa-dialog\s+open\b")
 
 
 def _no_db() -> AsyncConnection:
@@ -110,12 +113,32 @@ def imagery(monkeypatch):
 
 
 @pytest.fixture
+def published(monkeypatch):
+    """One published Item, as the edit and transfer dialogs read it."""
+
+    def _store(owner: str, **props) -> dict:
+        item = _item("item-1", owner, **props)
+
+        async def get_item(item_id):
+            return item if item_id == item["id"] else None
+
+        monkeypatch.setattr(pgstac, "get_item", get_item)
+        return item
+
+    return _store
+
+
+@pytest.fixture
 def client():
     return create_test_client(
         route_handlers=[
             Router(
                 path="/imagery",
-                route_handlers=[routes.manage_page],
+                route_handlers=[
+                    routes.manage_page,
+                    routes.edit_dialog,
+                    routes.transfer_dialog,
+                ],
                 dependencies={"db": Provide(_no_db, sync_to_thread=False)},
             )
         ],
@@ -321,3 +344,83 @@ def test_the_uploads_list_route_is_gone():
 
     assert "/uploads" not in paths
     assert "/uploads/anonymous" in paths
+
+
+def test_a_link_to_imagery_opens_its_edit_dialog_over_the_list(
+    client, account, signed_in, member_of, imagery, published
+):
+    signed_in(account)
+    member_of()
+    imagery["items"] = [published(account["sub"])]
+
+    with client:
+        resp = client.get("/imagery/item-1")
+
+    assert resp.status_code == status.HTTP_200_OK
+    assert "oam-tabs" in resp.text
+    assert 'id="imagery-list"' in resp.text
+    assert _OPEN_DIALOG.search(resp.text)
+    assert 'hx-post="/imagery/item-1/details"' in resp.text
+
+
+def test_htmx_gets_the_edit_dialog_alone(
+    client, account, signed_in, member_of, published
+):
+    signed_in(account)
+    member_of()
+    published(account["sub"])
+
+    with client:
+        resp = client.get("/imagery/item-1", headers=_HTMX)
+
+    assert _OPEN_DIALOG.search(resp.text)
+    assert "oam-tabs" not in resp.text
+    assert 'hx-get="/imagery/item-1/transfer"' in resp.text
+    assert 'data-dialog="close"' in resp.text
+
+
+def test_imagery_the_caller_cannot_edit_is_explained_in_the_dialog(
+    client, account, signed_in, member_of, published
+):
+    signed_in(account)
+    member_of(organisations.Organisation(id="org-1", name="Mappers", role="member"))
+    published("hotosm-org|org-1")
+
+    with client:
+        resp = client.get("/imagery/item-1", headers=_HTMX)
+
+    assert resp.status_code == status.HTTP_403_FORBIDDEN
+    assert _OPEN_DIALOG.search(resp.text)
+    assert "wa-callout" in resp.text
+    assert "hx-post" not in resp.text
+
+
+def test_the_transfer_dialog_goes_back_to_editing(
+    client, account, signed_in, member_of, published
+):
+    signed_in(account)
+    member_of(organisations.Organisation(id="org-1", name="Mappers", role="manager"))
+    published(account["sub"], title="Ward 5 <ortho>")
+
+    with client:
+        resp = client.get("/imagery/item-1/transfer", headers=_HTMX)
+
+    assert 'hx-post="/imagery/item-1/owner"' in resp.text
+    assert "Move <strong>Ward 5 &lt;ortho&gt;</strong> to another owner" in resp.text
+    assert 'label="New owner"' in resp.text
+    assert 'hx-get="/imagery/item-1"' in resp.text
+
+
+def test_with_nobody_to_transfer_to_the_dialog_offers_a_way_back(
+    client, account, signed_in, member_of, published
+):
+    signed_in(account)
+    member_of()
+    published(account["sub"])
+
+    with client:
+        resp = client.get("/imagery/item-1/transfer", headers=_HTMX)
+
+    assert "You do not belong to an organisation" in resp.text
+    assert 'hx-get="/imagery/item-1"' in resp.text
+    assert "hx-post" not in resp.text

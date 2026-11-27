@@ -143,7 +143,7 @@ def client(monkeypatch):
         route_handlers=[
             Router(
                 path="/imagery",
-                route_handlers=[routes.imagery_page, routes.save_details],
+                route_handlers=[routes.edit_dialog, routes.save_details],
                 dependencies={
                     "auth_user": Provide(auth_deps.login_required),
                     "db": Provide(_no_db, sync_to_thread=False),
@@ -170,7 +170,7 @@ def test_the_page_shows_the_details_to_correct(
     catalogue(account["sub"], title="Ward 5 <ortho>")
 
     with client:
-        resp = client.get("/imagery/item-1")
+        resp = client.get("/imagery/item-1", headers=_HTMX)
 
     assert resp.status_code == status.HTTP_200_OK
     assert 'hx-post="/imagery/item-1/details"' in resp.text
@@ -191,7 +191,7 @@ def test_a_licence_nothing_offered_opens_up_is_shown_not_offered(
     catalogue(account["sub"], license=licence)
 
     with client:
-        resp = client.get("/imagery/item-1")
+        resp = client.get("/imagery/item-1", headers=_HTMX)
 
     # Spelt as stored, like the summary above it; the hidden field normalises.
     assert f"<strong>{licence}</strong>" in resp.text
@@ -209,6 +209,7 @@ def test_the_page_routes_are_registered():
     assert paths == {
         "/imagery",
         "/imagery/{item_id:str}",
+        "/imagery/{item_id:str}/transfer",
         "/imagery/{item_id:str}/owner",
         "/imagery/{item_id:str}/details",
     }
@@ -222,7 +223,7 @@ def test_a_platform_the_form_never_offered_stays_selectable(
     catalogue(account["sub"], **{"oam:platform_type": "helicopter"})
 
     with client:
-        resp = client.get("/imagery/item-1")
+        resp = client.get("/imagery/item-1", headers=_HTMX)
 
     assert '<wa-option value="helicopter">helicopter</wa-option>' in resp.text
 
@@ -473,7 +474,7 @@ async def test_a_licence_the_form_did_not_send_stays(db, account, member_of, cat
     assert props["license"] == "CC0-1.0"
 
 
-def test_a_save_swaps_in_the_details_and_the_summary(
+def test_a_save_swaps_in_the_details_and_refreshes_the_list(
     client, account, signed_in, member_of, catalogue
 ):
     signed_in(account)
@@ -493,9 +494,8 @@ def test_a_save_swaps_in_the_details_and_the_summary(
     assert "Saved." in resp.text
     # The next save is compared against what was just written.
     assert 'name="seen_title" value="New title"' in resp.text
-    # The summary card follows, out of band.
-    assert 'id="imagery-summary"' in resp.text
-    assert 'hx-swap-oob="true"' in resp.text
+    # The list behind the dialog asks again.
+    assert "imagery-changed" in resp.headers["HX-Trigger"]
     assert [c.field for c in client.recorded] == ["title"]
 
 
@@ -519,3 +519,18 @@ def test_a_refused_save_is_a_callout_for_the_form(
     assert "HX-Retarget" not in resp.headers
     assert props["license"] == "CC-BY-4.0"
     assert client.recorded == []
+    assert "HX-Trigger" not in resp.headers
+
+
+def test_a_save_that_changes_nothing_leaves_the_list_alone(
+    client, account, signed_in, member_of, catalogue
+):
+    signed_in(account)
+    member_of()
+    catalogue(account["sub"])
+
+    with client:
+        resp = client.post("/imagery/item-1/details", data=_form(), headers=_HTMX)
+
+    assert "Nothing changed" in resp.text
+    assert "HX-Trigger" not in resp.headers

@@ -9,4 +9,6 @@ content %}
   </p>
   {% include "partials/imagery_list.html" %}
 </section>
+<!-- Dialogs open here, outside the list, so its polling leaves them alone. -->
+<div id="imagery-dialog">{% if dialog_template %}{% include dialog_template %}{% endif %}</div>
 {% endblock %}

@@ -1,7 +1,6 @@
 <!-- A save answers with this whole section, so the form and the values it
      is compared against always match what was just written. -->
-<section id="imagery-details" class="oam-card">
-  <h2>Details</h2>
+<section id="imagery-details">
   {% if saved %}
   <wa-callout variant="success">
     <span
@@ -70,10 +69,16 @@
     {% endif %}
     <div id="imagery-details-result"></div>
     <div class="oam-actions">
+      <wa-button
+        appearance="plain"
+        class="oam-actions__start"
+        hx-get="/imagery/{{ item_id | urlencode }}/transfer"
+        hx-target="#imagery-dialog"
+        hx-swap="innerHTML"
+        >Transfer</wa-button
+      >
+      <wa-button appearance="outlined" data-dialog="close">Cancel</wa-button>
       <wa-button type="submit" variant="brand">Save</wa-button>
     </div>
   </form>
 </section>
-{% if saved %}
-{% with oob = true %}{% include "partials/imagery_summary.html" %}{% endwith %}
-{% endif %}

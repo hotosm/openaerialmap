@@ -7,6 +7,7 @@ with who made it. The forms are HTMX, like the rest of the uploader (ADR
 """
 
 import logging
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Annotated, Any
 
@@ -226,6 +227,7 @@ def _owner_context(
     ]
     return {
         "item_id": item["id"],
+        "title": _summary(item)["title"],
         "owner_id": current or "",
         "owner_name": _owner_name(current, user_sub, orgs),
         "can_edit": can_edit,
@@ -291,16 +293,6 @@ def _details_context(item: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _problem_page(
-    detail: str, status_code: int, *, variant: str = "danger"
-) -> Template:
-    return HTMXTemplate(
-        template_name="imagery.html",
-        context={"problem": detail, "problem_variant": variant},
-        status_code=status_code,
-    )
-
-
 # Statuses that end an upload without published imagery.
 _FAILED = frozenset({UploadStatus.FAILED, UploadStatus.ERROR})
 _CATALOGUE_DOWN = (
@@ -361,28 +353,38 @@ def _wants_list_only(request: Request) -> bool:
     )
 
 
-@get("/", dependencies={"auth_user": Provide(get_optional_auth_user)})
-async def manage_page(
-    auth_user: object | None,
-    db: AsyncConnection,
-    request: Request,
-    page: FromQuery[str] = "1",
-) -> Template:
-    """List the caller's imagery: unpublished uploads first, then published Items."""
-    template = (
-        "partials/imagery_list.html"
-        if _wants_list_only(request)
-        else "imagery_list.html"
+_EDIT_DIALOG = "partials/dialog_edit.html"
+_TRANSFER_DIALOG = "partials/dialog_transfer.html"
+
+
+@dataclass(frozen=True, slots=True)
+class _Dialog:
+    """A dialog to show over the Manage list, and the status it answers with."""
+
+    template: str
+    context: dict[str, Any]
+    status_code: int = status.HTTP_200_OK
+
+
+def _dialog_problem(detail: str) -> dict[str, str]:
+    return {"dialog_problem": detail, "dialog_problem_variant": "danger"}
+
+
+def _signed_out() -> Template:
+    return HTMXTemplate(
+        template_name="imagery_list.html",
+        context={
+            "problem": "Sign in to manage your imagery.",
+            "problem_variant": "info",
+        },
+        status_code=status.HTTP_401_UNAUTHORIZED,
     )
-    if auth_user is None:
-        return HTMXTemplate(
-            template_name="imagery_list.html",
-            context={
-                "problem": "Sign in to manage your imagery.",
-                "problem_variant": "info",
-            },
-            status_code=status.HTTP_401_UNAUTHORIZED,
-        )
+
+
+async def _list(
+    auth_user: object, db: AsyncConnection, request: Request, page: str
+) -> tuple[dict[str, Any], int]:
+    """Build the caller's Manage list, and the status to answer it with."""
     user_sub = get_user_sub(auth_user)
     orgs_unavailable = False
     try:
@@ -406,10 +408,9 @@ async def manage_page(
         )
     except psycopg.Error:
         log.warning("Could not list imagery from pgstac", exc_info=True)
-        return HTMXTemplate(
-            template_name=template,
-            context={"problem": _CATALOGUE_DOWN, "problem_variant": "danger"},
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+        return (
+            {"problem": _CATALOGUE_DOWN, "problem_variant": "danger"},
+            status.HTTP_503_SERVICE_UNAVAILABLE,
         )
     uploads = (
         await DbUpload.unpublished(
@@ -423,42 +424,97 @@ async def manage_page(
         *(_upload_row(upload) for upload in uploads),
         *(_item_row(item, user_sub, orgs, filenames) for item in items),
     ]
-    return HTMXTemplate(
-        template_name=template,
-        context={
+    return (
+        {
             "rows": rows,
             "paging": paging,
             "page_numbers": listing.page_numbers(paging.page, paging.last),
             "pending": any(row["pending"] for row in rows),
             "orgs_unavailable": orgs_unavailable,
         },
+        status.HTTP_200_OK,
+    )
+
+
+async def _answer(
+    request: Request, auth_user: object, db: AsyncConnection, dialog: _Dialog
+) -> Template:
+    """Answer htmx with the dialog alone, and a page load with the list behind it."""
+    if _wants_list_only(request):
+        return HTMXTemplate(
+            template_name=dialog.template,
+            context=dialog.context,
+            status_code=dialog.status_code,
+        )
+    page, page_status = await _list(auth_user, db, request, "1")
+    return HTMXTemplate(
+        template_name="imagery_list.html",
+        context={**page, **dialog.context, "dialog_template": dialog.template},
+        # A list that would not load is the bigger problem to report.
+        status_code=dialog.status_code
+        if page_status == status.HTTP_200_OK
+        else page_status,
+    )
+
+
+@get("/", dependencies={"auth_user": Provide(get_optional_auth_user)})
+async def manage_page(
+    auth_user: object | None,
+    db: AsyncConnection,
+    request: Request,
+    page: FromQuery[str] = "1",
+) -> Template:
+    """List the caller's imagery: unpublished uploads first, then published Items."""
+    if auth_user is None:
+        return _signed_out()
+    context, status_code = await _list(auth_user, db, request, page)
+    return HTMXTemplate(
+        template_name="partials/imagery_list.html"
+        if _wants_list_only(request)
+        else "imagery_list.html",
+        context=context,
+        status_code=status_code,
     )
 
 
 @get("/{item_id:str}", dependencies={"auth_user": Provide(get_optional_auth_user)})
-async def imagery_page(
-    item_id: str, auth_user: object | None, request: Request
+async def edit_dialog(
+    item_id: str, auth_user: object | None, db: AsyncConnection, request: Request
 ) -> Template:
-    """Render the page where an owner manages one published Item."""
+    """Open the dialog to correct a published Item, over the Manage list."""
     if auth_user is None:
-        return _problem_page(
-            "Sign in to manage this imagery.",
-            status.HTTP_401_UNAUTHORIZED,
-            variant="info",
+        return _signed_out()
+    try:
+        item, _ = await _editable_item(item_id, auth_user, request)
+    except HTTPException as err:
+        # Someone followed a link here, so the reason is a dialog, not JSON.
+        dialog = _Dialog(
+            _EDIT_DIALOG, _dialog_problem(str(err.detail)), err.status_code
         )
+    else:
+        dialog = _Dialog(_EDIT_DIALOG, {**_summary(item), **_details_context(item)})
+    return await _answer(request, auth_user, db, dialog)
+
+
+@get(
+    "/{item_id:str}/transfer",
+    dependencies={"auth_user": Provide(get_optional_auth_user)},
+)
+async def transfer_dialog(
+    item_id: str, auth_user: object | None, db: AsyncConnection, request: Request
+) -> Template:
+    """Open the dialog to hand a published Item to another owner."""
+    if auth_user is None:
+        return _signed_out()
     try:
         item, orgs = await _editable_item(item_id, auth_user, request)
     except HTTPException as err:
-        # Someone followed a link here, so the reason is a page, not JSON.
-        return _problem_page(str(err.detail), err.status_code)
-    return HTMXTemplate(
-        template_name="imagery.html",
-        context={
-            **_owner_context(item, auth_user, orgs),
-            **_summary(item),
-            **_details_context(item),
-        },
-    )
+        dialog = _Dialog(
+            _TRANSFER_DIALOG, _dialog_problem(str(err.detail)), err.status_code
+        )
+    else:
+        dialog = _Dialog(_TRANSFER_DIALOG, _owner_context(item, auth_user, orgs))
+    return await _answer(request, auth_user, db, dialog)
 
 
 @post("/{item_id:str}/owner", status_code=status.HTTP_200_OK)
@@ -509,12 +565,15 @@ async def transfer_imagery(
             "Transferred %s from %s to %s by %s", item_id, current, owner, user_sub
         )
         item, moved_to = updated, _owner_name(owner, user_sub, orgs)
-    # A refusal lands inside the form; a success replaces the whole section.
+    # A refusal lands inside the form; a success replaces the whole section and
+    # has the list behind the dialog ask again.
     return HTMXTemplate(
         template_name="partials/imagery_owner.html",
         context=_owner_context(item, auth_user, orgs, moved_to=moved_to),
         re_target="#imagery-owner",
         re_swap="outerHTML",
+        trigger_event="imagery-changed" if moved_to else None,
+        after="receive",
     )
 
 
@@ -592,23 +651,31 @@ async def save_details(
             item_id,
             user_sub,
         )
-    # A refusal lands inside the form; a save replaces the whole section.
+    # A refusal lands inside the form; a save replaces the whole section and has
+    # the list behind the dialog ask again.
     return HTMXTemplate(
         template_name="partials/imagery_details.html",
         context={
-            **_summary(item),
             **_details_context(item),
             "saved": bool(edits.properties),
             "unchanged": not edits.properties,
         },
         re_target="#imagery-details",
         re_swap="outerHTML",
+        trigger_event="imagery-changed" if edits.properties else None,
+        after="receive",
     )
 
 
 imagery_router = Router(
     path="/imagery",
-    route_handlers=[manage_page, imagery_page, transfer_imagery, save_details],
+    route_handlers=[
+        manage_page,
+        edit_dialog,
+        transfer_dialog,
+        transfer_imagery,
+        save_details,
+    ],
     dependencies={
         "db": Provide(db_conn),
         "auth_user": Provide(login_required),
