@@ -126,39 +126,69 @@ GROUP BY GROUPING SETS (
 """
 
 
+# A group with no items, as a query row: index.json lists every group in GROUPS.
+EMPTY_ROW = {
+    "images": 0,
+    "entries": 0,
+    **{f"area_{c}": 0 for c in GSD_CLASSES},
+    "set_aside": 0,
+    "set_aside_area": 0,
+    "duplicates": 0,
+    "invalid_dates": 0,
+    "earliest": None,
+    "latest": None,
+}
+
+
 def _km2(m2: float) -> float:
     return round(m2 / 1e6, 2)
 
 
+def _figures(row: dict) -> dict:
+    return {
+        "images": row["images"],
+        "entries": row["entries"],
+        "area_km2": {c: _km2(row[f"area_{c}"]) for c in GSD_CLASSES},
+    }
+
+
+def _dates(row: dict) -> dict:
+    return {"earliest_capture": row["earliest"], "latest_capture": row["latest"]}
+
+
+def _group_totals(row: dict) -> dict:
+    """One group's index.json entry, from its query row or EMPTY_ROW."""
+    return {
+        **_figures(row),
+        **_dates(row),
+        "invalid_dates": row["invalid_dates"],
+        "duplicates": row["duplicates"],
+        "set_aside": {
+            "items": row["set_aside"],
+            "area_km2": _km2(row["set_aside_area"]),
+        },
+    }
+
+
 def documents(rows: list[dict], generated_at: datetime) -> dict[str, dict]:
     """Turn the query rows into {file name: JSON document}."""
-    docs = {"index.json": {"generated_at": generated_at}}
+    docs = {
+        "index.json": {
+            "generated_at": generated_at,
+            **{grp: _group_totals(EMPTY_ROW) for grp in GROUPS},
+        }
+    }
     for name, _ in BREAKDOWNS.values():
         docs[name] = {"generated_at": generated_at, "hosted": [], "federated": []}
 
     for row in rows:
-        figures = {
-            "images": row["images"],
-            "entries": row["entries"],
-            "area_km2": {c: _km2(row[f"area_{c}"]) for c in GSD_CLASSES},
-        }
-        dates = {"earliest_capture": row["earliest"], "latest_capture": row["latest"]}
         if row["dim"] == "group":
-            docs["index.json"][row["grp"]] = {
-                **figures,
-                **dates,
-                "invalid_dates": row["invalid_dates"],
-                "duplicates": row["duplicates"],
-                "set_aside": {
-                    "items": row["set_aside"],
-                    "area_km2": _km2(row["set_aside_area"]),
-                },
-            }
+            docs["index.json"][row["grp"]] = _group_totals(row)
         elif row["key"] is not None:  # invalid dates have no year
             name, field = BREAKDOWNS[row["dim"]]
             value = int(row["key"]) if row["dim"] == "year" else row["key"]
-            extra = dates if row["dim"] == "collection" else {}
-            docs[name][row["grp"]].append({field: value, **figures, **extra})
+            extra = _dates(row) if row["dim"] == "collection" else {}
+            docs[name][row["grp"]].append({field: value, **_figures(row), **extra})
 
     for dim, (name, field) in BREAKDOWNS.items():
         for grp in GROUPS:
@@ -180,7 +210,7 @@ def landing(docs: dict[str, dict]) -> dict:
         "area_km2": round(sum(hosted["area_km2"].values())),
         "latest_capture": hosted["latest_capture"],
         "catalog": {
-            "total_items": sum(index[g]["entries"] for g in GROUPS if g in index),
+            "total_items": sum(index[g]["entries"] for g in GROUPS),
             "collections": sum(len(docs["collections.json"][g]) for g in GROUPS),
         },
     }

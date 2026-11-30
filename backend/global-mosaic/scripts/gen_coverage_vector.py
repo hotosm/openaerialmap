@@ -722,7 +722,7 @@ def write_stats() -> dict[str, list[tuple[str, str]]]:
     day. Returns the files to upload, by object key prefix.
     """
     log.info("Computing catalog stats...")
-    now = datetime.now(UTC)
+    now = datetime.now(UTC).replace(microsecond=0)
     with connect(PG_DSN) as conn:
         docs = catalog_stats.compute(conn, now)
 
