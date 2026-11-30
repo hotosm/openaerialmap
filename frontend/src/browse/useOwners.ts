@@ -8,9 +8,6 @@ import { HANKO_URL, type AuthUser } from "../auth";
 export interface Owner {
   id: string;
   name: string;
-  // Whether the user may change imagery with this owner: their own, or an
-  // organisation they manage. Members only see.
-  canEdit: boolean;
 }
 
 export interface Owners {
@@ -38,11 +35,7 @@ interface Group {
   name: string;
   type: string;
   status: string;
-  role: string;
 }
-
-// Login roles that may change an organisation's imagery, as in Portal.
-const EDITOR_ROLES = ["owner", "manager"];
 
 // Login answers from cache in well under a second; past this the list is
 // better off showing an error than a spinner.
@@ -70,7 +63,6 @@ function organisations(groups: Group[]): Owner[] {
     .map((g) => ({
       id: `hotosm-org|${g.id}`,
       name: g.name,
-      canEdit: EDITOR_ROLES.includes(g.role),
     }));
 }
 
@@ -93,7 +85,7 @@ export function useOwners(user: AuthUser | null): Owners {
     );
     Promise.all([fromLogin<{ user_id: string }>("/me", signal), orgs]).then(
       ([me, { list, error }]) => {
-        const owners = [{ id: `hotosm|${me.user_id}`, name: "You", canEdit: true }, ...list];
+        const owners = [{ id: `hotosm|${me.user_id}`, name: "You" }, ...list];
         setLoaded({
           key,
           owners,

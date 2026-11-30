@@ -293,33 +293,25 @@ export default function Browse() {
               selectedFeature={selectedFeature}
               header={myImageryHeader(mine, myCards.length)}
               headerAction={
-                myFeatures && myFeatures.length > 0 ? (
-                  <button
-                    type="button"
-                    className="shrink-0 text-xs font-semibold text-cyan-600 hover:text-cyan-700 cursor-pointer"
-                    onClick={() => setMapBbox(footprintBbox(myFeatures))}
-                  >
-                    Show on map
-                  </button>
-                ) : undefined
+                <div className="flex shrink-0 items-center gap-4 text-xs font-semibold text-cyan-600">
+                  {/* Shown for an empty list too: uploads still processing are only there. */}
+                  <a className="hover:text-cyan-700" href={`${UPLOADER_URL}/imagery`}>
+                    Manage
+                  </a>
+                  {myFeatures && myFeatures.length > 0 && (
+                    <button
+                      type="button"
+                      className="hover:text-cyan-700 cursor-pointer"
+                      onClick={() => setMapBbox(footprintBbox(myFeatures))}
+                    >
+                      Show on map
+                    </button>
+                  )}
+                </div>
               }
               empty={<MyImageryEmpty mine={mine} />}
               footer={<MyImageryMore mine={mine} />}
               resetKey={listedOwners?.join(",")}
-              renderActions={(f) =>
-                // Imagery is managed in the uploader (ADR 0007): details and owner.
-                account.owners?.find((o) => o.id === f.properties.ownerId)?.canEdit && (
-                  <wa-button
-                    size="s"
-                    appearance="outlined"
-                    class="flex-1"
-                    href={`${UPLOADER_URL}/imagery/${encodeURIComponent(f.properties.id)}`}
-                    onClick={(e) => e.stopPropagation()}
-                  >
-                    Manage
-                  </wa-button>
-                )
-              }
             />
           ) : (
             <Sidebar

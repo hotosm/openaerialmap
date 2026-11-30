@@ -57,11 +57,10 @@ every zoom, with a dot per image below `FOOTPRINT_MIN_ZOOM`.
 - In either tab, footprints whose PMTiles `owner_id` is one of those
   owners are outlined in `MY_IMAGERY_COLOUR`.
 - `?view=mine` opens the tab directly. Signed out, it shows all imagery.
-- Imagery the user may change (their own, or an organisation's where Login
-  gives them the owner or manager role) gets a **Manage** link to its page
-  in the uploader, `/imagery/{id}`, where its details and licence are
-  corrected and it is transferred. Members only see. Every change is
-  recorded by the uploader, so it is known which licence applied when.
+- The list is read-only. Its **Manage** link goes to the uploader's list,
+  `/imagery`, where details and licence are corrected and imagery is
+  transferred. The uploader decides who may change what, and records every
+  change, so it is known which licence applied when.
 
 To see your own uploads locally, `VITE_STAC_URL` has to point at the
 local STAC API; it defaults to production.

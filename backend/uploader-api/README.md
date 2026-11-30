@@ -61,7 +61,7 @@ docker compose up --build
 
 # Push a real multipart upload through it (no browser, so no S3 CORS needed):
 python scripts/test-upload.py path/to/image.tif
-# then check http://localhost:8090/  under "Your uploads"
+# then check http://localhost:8090/imagery
 ```
 
 With `ARGO_ENABLED=false` (the compose default), uploads land in S3 and get
@@ -172,7 +172,7 @@ Select "Upload anonymously" in the form, or send `anonymous: true` to
 `POST /api/v1/s3/createmultipart` or `POST /api/v1/uploads`. The upload is stored
 under the shared `custom|anonymous` account, uses an
 `anonymous/<upload-id>/…` object key, omits `contact`, and does not appear in
-"Your uploads". The uploader cannot manage it later.
+the Manage tab. The uploader cannot manage it later.
 
 The page keeps the ids of the 20 most recent anonymous uploads in this browser
 and shows their status after reloads or login expiry. Multipart tracking starts
@@ -200,7 +200,7 @@ that names one (400). If Login cannot be reached the request fails with 503
 rather than publishing for the wrong owner. Answers are cached for 60 s per
 account.
 
-The upload stays the caller's (`uploads.user_sub`, "Your uploads"); only the
+The upload stays the caller's (`uploads.user_sub`, the Manage tab); only the
 published `oam:owner_id` names the organisation, while `oam:uploader_id` still
 names the account. `LOGIN_API_URL` (Login's API origin, e.g.
 `https://login.hotosm.org`) turns the feature on; unset, every upload is owned
@@ -208,10 +208,11 @@ by the uploading account.
 
 ## Transferring imagery
 
-`/imagery/{item_id}` is the page where published imagery is managed; My
-imagery in Browse links to it. Its form posts to `/imagery/{item_id}/owner`
-through HTMX and moves the imagery to the caller (`hotosm|<sub>`) or to an
-organisation they belong to (`hotosm-org|<id>`). The caller must own the
+Imagery is managed from the list at `/imagery`; My imagery in Browse links
+to it, and `/imagery/{item_id}` opens it with one image's edit dialog. The
+transfer form posts to `/imagery/{item_id}/owner` through HTMX and moves the
+imagery to the caller (`hotosm|<sub>`) or to an organisation they belong to
+(`hotosm-org|<id>`). The caller must own the
 Item, or be an owner or manager of the organisation that does; members only
 see. The change is written straight into pgstac and recorded in
 `imagery_changes` with who made it. A post without the `HX-Request` header
@@ -219,10 +220,10 @@ is refused, so another site cannot submit the form for a signed-in user.
 
 ## Editing imagery
 
-The **Details** section of `/imagery/{item_id}` corrects published
-metadata: title, provider, contact, platform, sensor and licence, with the
-same limits as the upload form. It posts to `/imagery/{item_id}/details`
-through HTMX, with the values the page showed in hidden `seen_*` fields.
+The edit dialog at `/imagery/{item_id}` corrects published metadata: title,
+provider, contact, platform, sensor and licence, with the same limits as the
+upload form. It posts to `/imagery/{item_id}/details` through HTMX, with the
+values the page showed in hidden `seen_*` fields.
 Only fields that differ from them change, so a legacy value nobody touched
 is not rewritten. The licence can only change to one of the three the form
 offers that allows at least as much: CC BY-NC or CC BY-SA can open up to CC
