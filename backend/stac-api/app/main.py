@@ -10,11 +10,15 @@ NOTE the API docs can be found here: https://api.imagery.hotosm.org/stac/api.htm
 import os
 from contextlib import asynccontextmanager
 
+import orjson
 from app.settings import Settings
+from asyncpg.exceptions import InvalidParameterValueError
 from brotli_asgi import BrotliMiddleware
 from fastapi import FastAPI
 from fastapi.responses import ORJSONResponse
+from lark.exceptions import LarkError
 from stac_fastapi.api.app import StacApi
+from stac_fastapi.api.errors import DEFAULT_STATUS_CODES
 from stac_fastapi.api.middleware import CORSMiddleware, ProxyHeaderMiddleware
 from stac_fastapi.api.models import (
     EmptyRequest,
@@ -211,6 +215,13 @@ api = StacApi(
     settings=settings,
     extensions=application_extensions,
     client=CoreCrudClient(pgstac_search_model=post_request_model),
+    # Malformed GET `query`/`filter` values are client errors, not 500s.
+    exceptions={
+        **DEFAULT_STATUS_CODES,
+        orjson.JSONDecodeError: 400,
+        LarkError: 400,
+        InvalidParameterValueError: 400,
+    },
     response_class=ORJSONResponse,
     items_get_request_model=items_get_request_model,
     search_get_request_model=get_request_model,
