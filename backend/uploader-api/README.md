@@ -214,8 +214,8 @@ shows the latest failed uploads; `/imagery?show=failed` lists them all. The
 transfer form posts to `/imagery/{item_id}/owner` through HTMX and moves the
 imagery to the caller (`hotosm|<sub>`) or to an organisation they belong to
 (`hotosm-org|<id>`). The caller must own the
-Item, or be an owner or manager of the organisation that does; members only
-see. The change is written straight into pgstac and recorded in
+Item, or be an owner or manager of the organisation that does; members can
+only view it. The change is written straight into pgstac and recorded in
 `imagery_changes` with who made it. A post without the `HX-Request` header
 is refused, so another site cannot submit the form for a signed-in user.
 
