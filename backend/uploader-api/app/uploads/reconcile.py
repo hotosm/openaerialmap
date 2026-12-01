@@ -121,8 +121,9 @@ async def _reconcile_one(pool: AsyncConnectionPool, upload: DbUpload) -> bool:
             )
             return False
         outcome = (
-            UploadStatus.ABORTED,
-            f"Abandoned after {age_hours} hours without finishing.",
+            UploadStatus.ERROR,
+            f"Nothing was heard from this upload for {age_hours} hours, so it was "
+            "ended. Please try uploading again.",
         )
 
     new_status, message = outcome
