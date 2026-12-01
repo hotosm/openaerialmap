@@ -530,3 +530,10 @@ def test_missing_facts_are_left_out():
     summary = routes._summary({"id": "item-1", "properties": {"datetime": "nope"}})
 
     assert summary == {"title": "item-1", "thumbnail": None, "facts": []}
+
+
+@pytest.mark.parametrize("providers", ["Mappers", ["Mappers"], [None], {}, []])
+def test_providers_of_another_shape_show_no_provider(providers):
+    item = {"id": "item-1", "properties": {"providers": providers}}
+
+    assert routes._summary(item)["facts"] == []

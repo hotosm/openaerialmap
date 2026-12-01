@@ -105,7 +105,7 @@ class DetailsForm(BaseModel):
         return SeenMetadata(**{name: getattr(self, f"seen_{name}") for name in fields})
 
 
-# One sentence for the first value an edit refuses, by field.
+# What to tell the user when a field is refused.
 _INVALID = {
     "title": f"Give the imagery a title of up to {MAX_TITLE_LENGTH} characters.",
     "provider": f"Name the provider in up to {MAX_METADATA_VALUE_LENGTH} characters.",
@@ -118,6 +118,7 @@ _INVALID = {
     "license": "Choose a licence from the list.",
 }
 
+# What to tell the user when a licence change is refused.
 _LICENCE_REFUSED = {
     LicenceNotOffered: (
         "OpenAerialMap does not offer that licence. Choose CC-BY 4.0, "
@@ -258,7 +259,10 @@ def _summary(item: dict[str, Any]) -> dict[str, Any]:
     props = item.get("properties", {})
     captured = _date(props.get("datetime") or props.get("start_datetime"))
     gsd = props.get("gsd")
-    providers = props.get("providers") or [{}]
+    # Only our pipeline promises a list of objects here.
+    providers = props.get("providers")
+    first = providers[0] if isinstance(providers, list) and providers else None
+    provider = first.get("name") if isinstance(first, dict) else None
     return {
         "title": props.get("title") or item["id"],
         "thumbnail": (item.get("assets", {}).get("thumbnail") or {}).get("href"),
@@ -270,7 +274,7 @@ def _summary(item: dict[str, Any]) -> dict[str, Any]:
                     "Resolution",
                     f"{gsd:.2f} m" if isinstance(gsd, int | float) else None,
                 ),
-                ("Provider", providers[0].get("name")),
+                ("Provider", provider),
                 ("Licence", props.get("license")),
             )
             if value
