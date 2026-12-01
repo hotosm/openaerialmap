@@ -246,7 +246,10 @@ def _summary(item: dict[str, Any]) -> dict[str, Any]:
     except (TypeError, ValueError):
         captured = None
     gsd = props.get("gsd")
-    providers = props.get("providers") or [{}]
+    # Only our pipeline promises a list of objects here.
+    providers = props.get("providers")
+    first = providers[0] if isinstance(providers, list) and providers else None
+    provider = first.get("name") if isinstance(first, dict) else None
     return {
         "title": props.get("title") or item["id"],
         "thumbnail": (item.get("assets", {}).get("thumbnail") or {}).get("href"),
@@ -258,7 +261,7 @@ def _summary(item: dict[str, Any]) -> dict[str, Any]:
                     "Resolution",
                     f"{gsd:.2f} m" if isinstance(gsd, int | float) else None,
                 ),
-                ("Provider", providers[0].get("name")),
+                ("Provider", provider),
                 ("Licence", props.get("license")),
             )
             if value
