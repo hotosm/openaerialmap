@@ -7,9 +7,11 @@ database's pgstac items and collections are wiped first.
 import json
 import logging
 import os
+import re
 from datetime import UTC, datetime
 
 import catalog_stats
+import gen_coverage_vector
 import psycopg
 import pytest
 
@@ -188,3 +190,47 @@ def test_warns_about_ungrouped_collections(conn, caplog, monkeypatch):
     with caplog.at_level(logging.WARNING):
         catalog_stats.compute(conn, NOW)
     assert "cop-dem-glo-30" in caplog.text
+
+
+def test_empty_group_is_zeroed(conn):
+    """A group with no items (staging has no federated imagery) is still listed."""
+    with conn.transaction(force_rollback=True):
+        conn.execute(
+            "DELETE FROM pgstac.items WHERE NOT collection = ANY(%s)",
+            [catalog_stats.HOSTED],
+        )
+        docs = catalog_stats.compute(conn, NOW)
+    index = docs["index.json"]
+    assert index["hosted"]["entries"] == 6
+    assert index["federated"] == {
+        "images": 0,
+        "entries": 0,
+        "area_km2": dict.fromkeys(catalog_stats.GSD_CLASSES, 0.0),
+        "earliest_capture": None,
+        "latest_capture": None,
+        "invalid_dates": 0,
+        "duplicates": 0,
+        "set_aside": {"items": 0, "area_km2": 0.0},
+    }
+    assert catalog_stats.landing(docs)["catalog"]["total_items"] == 6
+
+
+def test_write_stats_timestamps_are_whole_seconds(conn, tmp_path, monkeypatch):
+    """generated_at keeps the whole-second form the landing page had before."""
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2026, 11, 30, 10, 15, 2, 730451, tzinfo=tz)
+
+    monkeypatch.setattr(gen_coverage_vector, "datetime", Clock)
+    monkeypatch.setattr(gen_coverage_vector, "PG_DSN", DSN)
+    monkeypatch.setattr(
+        gen_coverage_vector, "OUTPUT_STATS", str(tmp_path / "stats.json")
+    )
+    gen_coverage_vector.write_stats()
+
+    for path in (tmp_path / "stats.json", tmp_path / "stats" / "index.json"):
+        generated_at = json.loads(path.read_text())["generated_at"]
+        assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", generated_at), path
+        assert generated_at == "2026-11-30T10:15:02Z"
