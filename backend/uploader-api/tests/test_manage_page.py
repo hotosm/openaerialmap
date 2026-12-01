@@ -362,6 +362,24 @@ def test_htmx_gets_the_list_alone_unless_it_restores_history(
     assert "oam-tabs" in restore.text
 
 
+def test_an_item_with_odd_providers_does_not_take_the_list_down(
+    client, account, signed_in, member_of, imagery
+):
+    signed_in(account)
+    member_of()
+    imagery["items"] = [
+        _item("odd-item", account["sub"], providers="Mappers"),
+        _item("ward-5", account["sub"]),
+    ]
+
+    with client:
+        resp = client.get("/imagery")
+
+    assert resp.status_code == status.HTTP_200_OK
+    assert "odd-item" in resp.text
+    assert "ward-5" in resp.text
+
+
 def test_the_page_in_the_url_is_the_page_shown(
     client, account, signed_in, member_of, imagery
 ):
