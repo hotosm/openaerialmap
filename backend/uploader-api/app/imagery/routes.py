@@ -97,7 +97,7 @@ class DetailsForm(BaseModel):
         return SeenMetadata(**{name: getattr(self, f"seen_{name}") for name in fields})
 
 
-# One sentence for the first value an edit refuses, by field.
+# What to tell the user when a field is refused.
 _INVALID = {
     "title": f"Give the imagery a title of up to {MAX_TITLE_LENGTH} characters.",
     "provider": f"Name the provider in up to {MAX_METADATA_VALUE_LENGTH} characters.",
@@ -110,6 +110,7 @@ _INVALID = {
     "license": "Choose a licence from the list.",
 }
 
+# What to tell the user when a licence change is refused.
 _LICENCE_REFUSED = {
     LicenceNotOffered: (
         "OpenAerialMap does not offer that licence. Choose CC-BY 4.0, "
