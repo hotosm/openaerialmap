@@ -446,6 +446,15 @@ hotosm-auth {
     text-transform: uppercase;
   }
 
+  /* A sentence, not a labelled value. */
+  .oam-table .oam-imagery-list__more td {
+    display: block;
+  }
+
+  .oam-table .oam-imagery-list__more td::before {
+    content: none;
+  }
+
   .oam-profile {
     grid-template-columns: minmax(0, 1fr);
     gap: 0.125rem;
@@ -644,6 +653,12 @@ hotosm-auth {
 /* A cell's lines read as one block; paragraph margins would space them apart. */
 .oam-imagery-list td > p {
   margin: 0;
+}
+
+/* Where the failures listed end, and the way to the rest. */
+.oam-imagery-list .oam-imagery-list__more td {
+  text-align: center;
+  background: var(--oam-grey-100);
 }
 
 /* The pencil acts on the whole row, so it sits in the middle of it. */

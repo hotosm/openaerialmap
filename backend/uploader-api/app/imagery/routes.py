@@ -399,6 +399,21 @@ def _signed_out(request: Request) -> Response:
     )
 
 
+async def _failed_list(db: AsyncConnection, user_sub: str, page: str) -> dict[str, Any]:
+    """Build the list of every upload of the caller's that failed."""
+    _, failures = await DbUpload.count_unpublished(db, user_sub)
+    paging = listing.window(page, uploads=failures, items=0)
+    uploads = await DbUpload.failed(
+        db, user_sub, limit=paging.uploads_limit, offset=paging.uploads_offset
+    )
+    return {
+        "rows": [_upload_row(upload) for upload in uploads],
+        "paging": paging,
+        "page_numbers": listing.page_numbers(paging.page, paging.last),
+        "show_failed": True,
+    }
+
+
 async def _list(
     auth_user: object, db: AsyncConnection, request: Request, page: str
 ) -> tuple[dict[str, Any], int]:
@@ -414,7 +429,8 @@ async def _list(
         orgs, orgs_unavailable = [], True
     owners = [user_sub, *(org.owner_id for org in orgs)]
 
-    uploads_count = await DbUpload.count_unpublished(db, user_sub)
+    going, failures = await DbUpload.count_unpublished(db, user_sub)
+    uploads_count = going + min(failures, listing.FAILURES_SHOWN)
     try:
         paging = listing.window(
             page, uploads_count, await pgstac.count_owned(owners, user_sub)
@@ -442,6 +458,11 @@ async def _list(
         if paging.uploads_limit
         else []
     )
+    # The way to the older failures follows the last one listed.
+    uploads_end_here = (
+        paging.uploads_limit > 0
+        and paging.uploads_offset + paging.uploads_limit == uploads_count
+    )
     filenames = await DbUpload.filenames(db, [item["id"] for item in items])
     rows = [
         *(_upload_row(upload) for upload in uploads),
@@ -454,6 +475,10 @@ async def _list(
             "page_numbers": listing.page_numbers(paging.page, paging.last),
             "pending": any(row["pending"] for row in rows),
             "orgs_unavailable": orgs_unavailable,
+            "failures": failures,
+            "older_failures": max(0, failures - listing.FAILURES_SHOWN)
+            if uploads_end_here
+            else 0,
         },
         status.HTTP_200_OK,
     )
@@ -490,11 +515,19 @@ async def manage_page(
     db: AsyncConnection,
     request: Request,
     page: FromQuery[str] = "1",
+    show: FromQuery[str] = "",
 ) -> Response:
-    """List the caller's imagery: unpublished uploads first, then published Items."""
+    """List the caller's imagery: unpublished uploads first, then published Items.
+
+    `show=failed` lists every upload that failed instead.
+    """
     if auth_user is None:
         return _signed_out(request)
-    context, status_code = await _list(auth_user, db, request, page)
+    if show == "failed":
+        context = await _failed_list(db, get_user_sub(auth_user), page)
+        status_code = status.HTTP_200_OK
+    else:
+        context, status_code = await _list(auth_user, db, request, page)
     return HTMXTemplate(
         template_name="partials/imagery_list.html"
         if _wants_list_only(request)

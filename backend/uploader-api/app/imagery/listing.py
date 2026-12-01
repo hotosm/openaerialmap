@@ -1,7 +1,8 @@
 """Paging for the Manage page: unpublished uploads first, then catalogue Items.
 
 The two sources make one list, so a page takes rows from the uploads table
-until it runs out, then carries on from the catalogue.
+until it runs out, then carries on from the catalogue. Failures never leave the
+uploads table, so the list shows only the latest; the rest have their own.
 """
 
 from dataclasses import dataclass
@@ -11,6 +12,8 @@ from app.db.models import UploadStatus
 
 # Enough to scan at a glance, few enough that the thumbnails load quickly.
 PAGE_SIZE = 20
+# Enough to notice what broke, few enough to keep published imagery in sight.
+FAILURES_SHOWN = 3
 
 
 @dataclass(frozen=True, slots=True)

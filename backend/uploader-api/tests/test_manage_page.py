@@ -23,7 +23,7 @@ import app
 from app.auth import auth_deps, organisations
 from app.db.models import DbUpload
 from app.htmx.page_routes import page_router, upload_page
-from app.imagery import routes
+from app.imagery import listing, routes
 from app.imagery.routes import OWNER_FIELD
 from app.main import _configure_templates, _htmx_exception_handler
 from app.uploads import pgstac
@@ -95,11 +95,20 @@ def imagery(monkeypatch):
         "uploader": None,
     }
 
+    def by_outcome():
+        broke = [u for u in state["uploads"] if u.status in ("Failed", "Error")]
+        return [u for u in state["uploads"] if u not in broke], broke
+
     async def count_unpublished(db, user_sub):
-        return len(state["uploads"])
+        going, broke = by_outcome()
+        return len(going), len(broke)
 
     async def unpublished(db, user_sub, *, limit, offset):
-        return state["uploads"][offset : offset + limit]
+        going, broke = by_outcome()
+        return [*going, *broke][offset : offset + limit]
+
+    async def failed(db, user_sub, *, limit, offset):
+        return by_outcome()[1][offset : offset + limit]
 
     async def filenames(db, ids):
         return {i: name for i, name in state["filenames"].items() if i in ids}
@@ -113,6 +122,7 @@ def imagery(monkeypatch):
 
     monkeypatch.setattr(DbUpload, "count_unpublished", count_unpublished)
     monkeypatch.setattr(DbUpload, "unpublished", unpublished)
+    monkeypatch.setattr(DbUpload, "failed", failed)
     monkeypatch.setattr(DbUpload, "filenames", filenames)
     monkeypatch.setattr(pgstac, "count_owned", count_owned)
     monkeypatch.setattr(pgstac, "owned_items", owned_items)
@@ -229,6 +239,109 @@ def test_a_list_with_nothing_processing_is_not_polled(
 
     assert "every 5s" not in resp.text
     assert "Broke" in resp.text
+
+
+def _uploads(status: str, count: int) -> list[DbUpload]:
+    return [
+        DbUpload(
+            id=str(uuid.uuid4()),
+            title=f"{status} {n:02}",
+            filename=f"{n}.tif",
+            status=status,
+        )
+        for n in range(count)
+    ]
+
+
+def test_old_failures_leave_the_list_to_published_imagery(
+    client, account, signed_in, member_of, imagery
+):
+    signed_in(account)
+    member_of()
+    imagery["uploads"] = _uploads("Failed", 23)
+    imagery["items"] = [_item("ward-5", account["sub"])]
+
+    with client:
+        resp = client.get("/imagery")
+
+    assert "Failed 02" in resp.text
+    assert "Failed 03" not in resp.text
+    assert "20 older uploads failed too." in resp.text
+    assert 'href="/imagery?show=failed"' in resp.text
+    assert "Show all 23 failed uploads" in resp.text
+    assert resp.text.index("Show all 23") < resp.text.index("ward-5")
+    # The rest are counted in their own view, not here.
+    assert "1-4 of 4" in resp.text
+
+
+def test_a_few_failures_are_all_listed(client, account, signed_in, member_of, imagery):
+    signed_in(account)
+    member_of()
+    imagery["uploads"] = _uploads("Failed", listing.FAILURES_SHOWN)
+
+    with client:
+        resp = client.get("/imagery")
+
+    assert "Failed 02" in resp.text
+    assert "show=failed" not in resp.text
+
+
+def test_the_way_to_older_failures_follows_the_last_one_listed(
+    client, account, signed_in, member_of, imagery
+):
+    signed_in(account)
+    member_of()
+    imagery["uploads"] = [*_uploads("Converting", 18), *_uploads("Failed", 4)]
+    imagery["items"] = [_item("ward-5", account["sub"])]
+
+    with client:
+        first = client.get("/imagery")
+        second = client.get("/imagery?page=2")
+
+    assert "Failed 01" in first.text
+    assert "show=failed" not in first.text
+    assert "1 older upload failed too." in second.text
+    assert second.text.index("Failed 02") < second.text.index("show=failed")
+
+
+def test_failed_uploads_have_a_list_of_their_own(
+    client, account, signed_in, imagery, monkeypatch
+):
+    signed_in(account)
+
+    async def unneeded(*args, **kwargs):
+        raise AssertionError("Failed uploads need neither Login nor the catalogue.")
+
+    monkeypatch.setattr(organisations, "user_organisations", unneeded)
+    monkeypatch.setattr(pgstac, "count_owned", unneeded)
+    imagery["uploads"] = [*_uploads("Converting", 1), *_uploads("Error", 23)]
+
+    with client:
+        resp = client.get("/imagery?show=failed")
+        second = client.get("/imagery?show=failed&page=2", headers=_HTMX)
+
+    assert resp.status_code == status.HTTP_200_OK
+    assert "Failed uploads" in resp.text
+    assert 'href="/imagery">' in resp.text
+    assert "Error 19" in resp.text
+    assert "Error 20" not in resp.text
+    assert "Converting 00" not in resp.text
+    assert "1-20 of 23" in resp.text
+    # Paging and refreshing both stay among the failures.
+    assert 'href="/imagery?show=failed&page=2"' in resp.text
+    assert 'hx-get="/imagery?show=failed&page=1&refresh=1"' in resp.text
+    assert "Error 20" in second.text
+    assert "oam-tabs" not in second.text
+
+
+def test_no_failed_uploads_says_so(client, account, signed_in, imagery):
+    signed_in(account)
+
+    with client:
+        resp = client.get("/imagery?show=failed")
+
+    assert "You have no failed uploads." in resp.text
+    assert "You have no imagery yet." not in resp.text
 
 
 def test_htmx_gets_the_list_alone_unless_it_restores_history(

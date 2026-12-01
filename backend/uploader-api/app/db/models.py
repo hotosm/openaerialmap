@@ -377,29 +377,47 @@ class DbUpload:
             return await cur.fetchone()
 
     @classmethod
-    async def count_unpublished(cls, db: AsyncConnection, user_sub: str) -> int:
-        """Count a user's uploads that are not published imagery yet.
+    async def count_unpublished(
+        cls, db: AsyncConnection, user_sub: str
+    ) -> tuple[int, int]:
+        """Count a user's unpublished uploads: the ones not failed, and the failed.
 
         A success is listed from the catalogue instead, and an abort was the
         uploader's own choice.
         """
         cur = await db.execute(
-            "SELECT count(*) FROM uploads WHERE user_sub = %(s)s "
+            "SELECT count(*) FILTER (WHERE status NOT IN ('Failed', 'Error')), "
+            "count(*) FILTER (WHERE status IN ('Failed', 'Error')) "
+            "FROM uploads WHERE user_sub = %(s)s "
             "AND status NOT IN ('Succeeded', 'Aborted');",
             {"s": user_sub},
         )
-        row = await cur.fetchone()
-        return row[0]
+        return await cur.fetchone()
 
     @classmethod
     async def unpublished(
         cls, db: AsyncConnection, user_sub: str, *, limit: int, offset: int
     ) -> list[Self]:
-        """List a page of a user's uploads that are not published, newest first."""
+        """List a page of a user's unpublished uploads, failures last, newest first."""
         async with db.cursor(row_factory=class_row(cls)) as cur:
             await cur.execute(
                 "SELECT * FROM uploads WHERE user_sub = %(s)s "
                 "AND status NOT IN ('Succeeded', 'Aborted') "
+                "ORDER BY status IN ('Failed', 'Error'), created_at DESC, id "
+                "LIMIT %(n)s OFFSET %(o)s;",
+                {"s": user_sub, "n": limit, "o": offset},
+            )
+            return await cur.fetchall()
+
+    @classmethod
+    async def failed(
+        cls, db: AsyncConnection, user_sub: str, *, limit: int, offset: int
+    ) -> list[Self]:
+        """List a page of a user's failed uploads, newest first."""
+        async with db.cursor(row_factory=class_row(cls)) as cur:
+            await cur.execute(
+                "SELECT * FROM uploads WHERE user_sub = %(s)s "
+                "AND status IN ('Failed', 'Error') "
                 "ORDER BY created_at DESC, id LIMIT %(n)s OFFSET %(o)s;",
                 {"s": user_sub, "n": limit, "o": offset},
             )

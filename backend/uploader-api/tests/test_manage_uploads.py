@@ -24,7 +24,7 @@ async def test_manage_lists_what_is_not_published_newest_first(db, new_upload):
     await new_upload(user_sub=sub, status="Aborted", created_at=_at(3))
     await new_upload(status="Failed", created_at=_at(4))
 
-    assert await DbUpload.count_unpublished(db, sub) == 2
+    assert await DbUpload.count_unpublished(db, sub) == (1, 1)
     rows = await DbUpload.unpublished(db, sub, limit=20, offset=0)
     assert [row.id for row in rows] == [converting.id, failed.id]
 
@@ -39,6 +39,33 @@ async def test_unpublished_uploads_come_a_page_at_a_time(db, new_upload):
     rows = await DbUpload.unpublished(db, sub, limit=1, offset=1)
 
     assert [row.id for row in rows] == [second.id]
+
+
+@pytest.mark.asyncio
+async def test_uploads_still_going_come_before_newer_failures(db, new_upload):
+    going = await new_upload(status="Converting", created_at=_at(0))
+    sub = going.user_sub
+    failed = await new_upload(user_sub=sub, status="Failed", created_at=_at(1))
+
+    rows = await DbUpload.unpublished(db, sub, limit=20, offset=0)
+
+    assert [row.id for row in rows] == [going.id, failed.id]
+
+
+@pytest.mark.asyncio
+async def test_failures_are_listed_on_their_own_newest_first(db, new_upload):
+    failed = await new_upload(status="Failed", created_at=_at(0))
+    sub = failed.user_sub
+    errored = await new_upload(user_sub=sub, status="Error", created_at=_at(1))
+    for hours, status in enumerate(("Converting", "Succeeded", "Aborted"), start=2):
+        await new_upload(user_sub=sub, status=status, created_at=_at(hours))
+    await new_upload(status="Failed", created_at=_at(5))
+
+    rows = await DbUpload.failed(db, sub, limit=20, offset=0)
+    second = await DbUpload.failed(db, sub, limit=1, offset=1)
+
+    assert [row.id for row in rows] == [errored.id, failed.id]
+    assert [row.id for row in second] == [failed.id]
 
 
 @pytest.mark.asyncio

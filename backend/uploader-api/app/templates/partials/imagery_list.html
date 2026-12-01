@@ -3,7 +3,7 @@
      out of the access log; a visit to the page stays in it. -->
 <div
   id="imagery-list"
-  {% if paging %}hx-get="/imagery?page={{ paging.page }}&refresh=1" hx-swap="outerHTML"
+  {% if paging %}hx-get="/imagery?{% if show_failed %}show=failed&{% endif %}page={{ paging.page }}&refresh=1" hx-swap="outerHTML"
   hx-trigger="imagery-changed from:body{% if pending %}, every 5s{% endif %}"{% endif %}
 >
   {% if problem %}
@@ -18,7 +18,10 @@
     </span>
   </wa-callout>
   {% endif %} {% if not rows %}
-  <p class="oam-muted">You have no imagery yet. Start from the Upload tab.</p>
+  <p class="oam-muted">
+    {% if show_failed %}You have no failed uploads.{% else %}You have no imagery yet. Start from
+    the Upload tab.{% endif %}
+  </p>
   {% else %}
   <!-- app.css stacks these rows on phones, which drops the implicit table roles. -->
   <table class="oam-table oam-imagery-list" role="table">
@@ -115,7 +118,14 @@
           {% endif %}
         </td>
       </tr>
-      {% endfor %}
+      {% if older_failures and loop.index == paging.uploads_limit %}
+      <tr role="row" class="oam-imagery-list__more">
+        <td role="cell" colspan="6">
+          {{ older_failures }} older upload{{ "s" if older_failures > 1 }} failed too.
+          <a href="/imagery?show=failed">Show all {{ failures }} failed uploads</a>
+        </td>
+      </tr>
+      {% endif %} {% endfor %}
     </tbody>
   </table>
   {% endif %} {% if paging.last > 1 %}
@@ -128,15 +138,15 @@
     hx-swap="outerHTML"
   >
     {% if paging.page > 1 %}
-    <a href="/imagery?page={{ paging.page - 1 }}">Previous</a>
+    <a href="/imagery?{% if show_failed %}show=failed&{% endif %}page={{ paging.page - 1 }}">Previous</a>
     {% endif %} {% for number in page_numbers %} {% if number is none %}
     <span aria-hidden="true">…</span>
     {% elif number == paging.page %}
     <span aria-current="page">{{ number }}</span>
     {% else %}
-    <a href="/imagery?page={{ number }}">{{ number }}</a>
+    <a href="/imagery?{% if show_failed %}show=failed&{% endif %}page={{ number }}">{{ number }}</a>
     {% endif %} {% endfor %} {% if paging.page < paging.last %}
-    <a href="/imagery?page={{ paging.page + 1 }}">Next</a>
+    <a href="/imagery?{% if show_failed %}show=failed&{% endif %}page={{ paging.page + 1 }}">Next</a>
     {% endif %}
   </nav>
   {% endif %} {% if rows %}
