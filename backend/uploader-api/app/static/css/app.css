@@ -433,7 +433,8 @@ hotosm-auth {
   }
 
   /* A grid item fills its column, turning a tag into a full-width bar. */
-  .oam-table td > wa-tag {
+  .oam-table td > wa-tag,
+  .oam-table td > .oam-status-button {
     justify-self: start;
   }
 
