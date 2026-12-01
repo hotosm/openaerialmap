@@ -455,6 +455,31 @@ def test_the_form_swaps_in_the_new_owner(
     assert "imagery-changed" in resp.headers["HX-Trigger"]
 
 
+def test_handing_imagery_to_where_the_caller_is_only_a_member_leaves_no_way_to_edit(
+    client, account, signed_in, member_of, catalogue
+):
+    signed_in(account)
+    member_of(_OTHER_ORG)
+    catalogue(account["sub"])
+
+    with client:
+        resp = client.post(
+            "/imagery/item-1/owner",
+            data={"owner": _OTHER_ORG.owner_id, "current": account["sub"]},
+            headers=_HTMX,
+        )
+
+    assert resp.status_code == status.HTTP_200_OK
+    assert "Transferred to Others." in resp.text
+    assert "Only an owner or manager of Others can change it now." in resp.text
+    # Closing is all that is left: no form, and no way back to the details.
+    assert 'data-dialog="close"' in resp.text
+    assert "<form" not in resp.text
+    assert "hx-get" not in resp.text
+    # The list behind asks again, and drops its edit link.
+    assert "imagery-changed" in resp.headers["HX-Trigger"]
+
+
 def test_a_refused_transfer_is_a_callout_for_the_form(
     client, account, signed_in, member_of, catalogue
 ):
