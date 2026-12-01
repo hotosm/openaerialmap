@@ -593,8 +593,8 @@ def test_buttons_inside_a_form_do_not_inherit_what_it_disables(
 ):
     """htmx 2 hands hx-disabled-elt down to a form's buttons.
 
-    "find wa-button" from inside a button finds nothing, and htmx then fails the
-    button's own request, so Transfer and Cancel would do nothing.
+    "find" from inside a button finds nothing, and htmx then fails the button's
+    own request, so Transfer and Cancel would do nothing.
     """
     signed_in(account)
     member_of(organisations.Organisation(id="org-1", name="Mappers", role="manager"))
@@ -610,6 +610,8 @@ def test_buttons_inside_a_form_do_not_inherit_what_it_disables(
     assert len(forms) == 2
     for form in forms:
         assert 'hx-disinherit="hx-disabled-elt"' in form
+        # "find" takes the first match, and the first button is not the submit.
+        assert "hx-disabled-elt=\"find wa-button[type='submit']\"" in form
 
 
 def test_an_expired_session_reloads_the_page_instead_of_nesting_it(
