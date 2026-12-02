@@ -144,7 +144,7 @@ function wireOwnerControl(form) {
 function queuedMessage(form) {
   return isAnonymous(form)
     ? "Queued! Track progress in 'Anonymous uploads' below."
-    : "Queued! Track progress in 'Your uploads' below.";
+    : "Queued! Track progress in the Manage tab.";
 }
 
 // An anonymous upload has no owner, so only this browser knows it happened.
@@ -443,7 +443,6 @@ async function submitRemoteSource(form, sourceUrl) {
   // One request creates the row and queues it, so there is no earlier id.
   if (isAnonymous(form)) rememberAnonymous(result.upload_id);
   setProgress(1, queuedMessage(form));
-  if (window.htmx) window.htmx.trigger("#uploads-list", "load");
   return result;
 }
 
@@ -531,11 +530,10 @@ async function uploadFile(form, file) {
   await postJSON("/api/v1/s3/completemultipart", { key, upload_id, parts });
   localStorage.removeItem(store);
   setProgress(1, queuedMessage(form));
-  if (window.htmx) window.htmx.trigger("#uploads-list", "load");
   refreshAnonymous();
 }
 
-// The submission is now listed under 'Your uploads', so clear the form
+// The submission is now listed in the Manage tab, so clear the form
 function clearImageFields(form) {
   const fileInput = byId("file-input");
   if (fileInput) {

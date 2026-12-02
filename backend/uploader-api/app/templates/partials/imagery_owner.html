@@ -1,7 +1,6 @@
 <!-- A transfer answers with this whole section, so the owner and the choices
      always match what was just written. -->
-<section id="imagery-owner" class="oam-card">
-  <h2>Owner</h2>
+<section id="imagery-owner">
   {% if moved_to %}
   <wa-callout variant="success">
     <span
@@ -13,33 +12,51 @@
   <p>This imagery is owned by <strong>{{ owner_name }}</strong>.</p>
   {% if not can_edit %}
   <p class="oam-muted">Only an owner or manager of {{ owner_name }} can change it now.</p>
+  <div class="oam-actions">
+    <wa-button appearance="outlined" data-dialog="close">Close</wa-button>
+  </div>
   {% elif not choices %}
   <p class="oam-muted">
     You do not belong to an organisation, so there is nobody to transfer it to.
     Join one in HOT Login to share your imagery with it.
   </p>
+  <div class="oam-actions">
+    <wa-button
+      appearance="outlined"
+      hx-get="/imagery/{{ item_id | urlencode }}"
+      hx-target="#imagery-dialog"
+      hx-swap="innerHTML"
+      >Back</wa-button
+    >
+  </div>
   {% else %}
   <form
     class="oam-form"
     hx-post="/imagery/{{ item_id | urlencode }}/owner"
     hx-target="#imagery-owner-result"
     hx-swap="innerHTML"
-    hx-disabled-elt="find wa-button"
+    hx-disabled-elt="find wa-button[type='submit']"
+    hx-disinherit="hx-disabled-elt"
   >
+    <p>
+      Move <strong>{{ title }}</strong> to another owner. They manage it from then on; you stay
+      recorded as the uploader.
+    </p>
     <input type="hidden" name="current" value="{{ owner_id }}" />
-    <wa-select
-      name="owner"
-      label="Transfer to"
-      value="{{ choices[0].id }}"
-      hint="The new owner manages the imagery from then on. Who uploaded it stays on record."
-      required
-    >
+    <wa-select name="owner" label="New owner" value="{{ choices[0].id }}" required>
       {% for choice in choices %}
       <wa-option value="{{ choice.id }}">{{ choice.name }}</wa-option>
       {% endfor %}
     </wa-select>
     <div id="imagery-owner-result"></div>
     <div class="oam-actions">
+      <wa-button
+        appearance="outlined"
+        hx-get="/imagery/{{ item_id | urlencode }}"
+        hx-target="#imagery-dialog"
+        hx-swap="innerHTML"
+        >{{ "Back to details" if moved_to else "Cancel" }}</wa-button
+      >
       <wa-button type="submit" variant="brand">Transfer</wa-button>
     </div>
   </form>

@@ -96,16 +96,6 @@ async def optimise_page() -> Template:
     return HTMXTemplate(template_name="optimise.html", context={"active_nav": "upload"})
 
 
-@get("/uploads", dependencies={"auth_user": Provide(login_required)})
-async def uploads_partial(auth_user: object, db: AsyncConnection) -> Template:
-    """Render the current user's uploads list (htmx partial, polled)."""
-    uploads = await DbUpload.for_user(db, get_user_sub(auth_user))
-    return HTMXTemplate(
-        template_name="partials/uploads.html",
-        context={"uploads": uploads},
-    )
-
-
 @get("/uploads/anonymous", cache_control=CacheControlHeader(no_store=True))
 async def anonymous_uploads_partial(
     db: AsyncConnection, ids: FromQuery[str] = ""
@@ -152,7 +142,6 @@ page_router = Router(
         create_static_files_router(
             path="/optimiser", directories=[OPTIMISER_DIR], after_request=_isolate
         ),
-        uploads_partial,
         anonymous_uploads_partial,
         profile_page,
         profile_sync,

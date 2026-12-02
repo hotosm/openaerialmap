@@ -48,7 +48,10 @@ TEMPLATE_DIR = Path(__file__).parent / "templates"
 _HEALTHCHECK_PATHS = ("/__lbheartbeat__", "/__heartbeat__")
 
 # Successful upload-list polls are routine noise.
-_POLLED_PATHS = ("/uploads", "/uploads/anonymous")
+_POLLED_PATHS = ("/uploads/anonymous",)
+# Marks a refresh htmx makes on its own, as distinct from a visit to the same
+# page; the log keeps visits and leaves out the refreshes every few seconds.
+_REFRESH_QUERY = "refresh=1"
 
 # A prefill link can carry a presigned source_url, which has no business in a
 # log. The page prefers the URL fragment, which never reaches us at all.
@@ -70,7 +73,8 @@ class _AccessLogFilter(logging.Filter):
             succeeded = str(status_code).startswith(("2", "3"))
             if succeeded and path in _HEALTHCHECK_PATHS:
                 return False
-            polled = path.split("?", maxsplit=1)[0] in _POLLED_PATHS
+            bare, _, query = path.partition("?")
+            polled = bare in _POLLED_PATHS or _REFRESH_QUERY in query.split("&")
             if succeeded and method == "GET" and polled:
                 return False
             redacted = redact_query_string(path)

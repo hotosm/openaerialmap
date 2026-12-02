@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState } from "react";
 import bbox from "@turf/bbox";
 import type { ImageFeature } from "../utils/types";
 import {
@@ -15,8 +15,6 @@ interface Props {
   feature: ImageFeature;
   onSelect: (f: ImageFeature | null) => void;
   isSelected: boolean;
-  // Extra buttons under the action row, e.g. what the owner may do.
-  actions?: ReactNode;
 }
 
 // TiTiler-PgSTAC tile URL template for iD / JOSM handoff and the "Copy
@@ -75,7 +73,7 @@ type TilepackState =
   | { kind: "ready"; url: string }
   | { kind: "error"; message: string };
 
-export default function ImageCard({ feature, onSelect, isSelected, actions }: Props) {
+export default function ImageCard({ feature, onSelect, isSelected }: Props) {
   const [isExpanded, setIsExpanded] = useState(isSelected);
   const [copyFeedback, setCopyFeedback] = useState<string | null>(null);
   const [pmtilesState, setPmtilesState] = useState<TilepackState>({
@@ -345,8 +343,6 @@ export default function ImageCard({ feature, onSelect, isSelected, actions }: Pr
             </wa-button>
           )}
         </div>
-        {/* Their own row: three buttons do not fit beside the details toggle. */}
-        {actions && <div className="flex gap-2 mt-2">{actions}</div>}
       </div>
 
       {isExpanded && (

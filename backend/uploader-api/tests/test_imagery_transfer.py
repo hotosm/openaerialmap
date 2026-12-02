@@ -350,7 +350,11 @@ def client(monkeypatch):
         route_handlers=[
             Router(
                 path="/imagery",
-                route_handlers=[routes.imagery_page, routes.transfer_imagery],
+                route_handlers=[
+                    routes.edit_dialog,
+                    routes.transfer_dialog,
+                    routes.transfer_imagery,
+                ],
                 dependencies={
                     "auth_user": Provide(auth_deps.login_required),
                     "db": Provide(_no_db, sync_to_thread=False),
@@ -377,7 +381,7 @@ def test_the_page_offers_the_owners_other_than_the_current_one(
     catalogue(_ORG.owner_id)
 
     with client:
-        resp = client.get("/imagery/item-1")
+        resp = client.get("/imagery/item-1/transfer", headers=_HTMX)
 
     assert resp.status_code == status.HTTP_200_OK
     # The title is whatever the contributor typed, so it is escaped.
@@ -396,7 +400,7 @@ def test_the_page_asks_a_stranger_to_sign_in(client, signed_in, catalogue):
         resp = client.get("/imagery/item-1")
 
     assert resp.status_code == status.HTTP_401_UNAUTHORIZED
-    assert "Sign in to manage this imagery." in resp.text
+    assert "Sign in to manage your imagery." in resp.text
     assert "hx-post" not in resp.text
     # Nothing about the Item reaches someone who has not signed in.
     assert "Ward 5" not in resp.text
@@ -417,7 +421,7 @@ def test_the_page_explains_why_imagery_cannot_be_managed(  # noqa: PLR0913
     catalogue(owner)
 
     with client:
-        resp = client.get(f"/imagery/{item_id}")
+        resp = client.get(f"/imagery/{item_id}", headers=_HTMX)
 
     assert resp.status_code == expected
     assert resp.headers["content-type"].startswith("text/html")
@@ -448,6 +452,32 @@ def test_the_form_swaps_in_the_new_owner(
     # The next choice is made against the owner just written.
     assert 'name="current" value="hotosm-org|org-1"' in resp.text
     assert [c.new_value for c in client.recorded] == ["hotosm-org|org-1"]
+    assert "imagery-changed" in resp.headers["HX-Trigger"]
+
+
+def test_handing_imagery_to_where_the_caller_is_only_a_member_leaves_no_way_to_edit(
+    client, account, signed_in, member_of, catalogue
+):
+    signed_in(account)
+    member_of(_OTHER_ORG)
+    catalogue(account["sub"])
+
+    with client:
+        resp = client.post(
+            "/imagery/item-1/owner",
+            data={"owner": _OTHER_ORG.owner_id, "current": account["sub"]},
+            headers=_HTMX,
+        )
+
+    assert resp.status_code == status.HTTP_200_OK
+    assert "Transferred to Others." in resp.text
+    assert "Only an owner or manager of Others can change it now." in resp.text
+    # Closing is all that is left: no form, and no way back to the details.
+    assert 'data-dialog="close"' in resp.text
+    assert "<form" not in resp.text
+    assert "hx-get" not in resp.text
+    # The list behind asks again, and drops its edit link.
+    assert "imagery-changed" in resp.headers["HX-Trigger"]
 
 
 def test_a_refused_transfer_is_a_callout_for_the_form(
@@ -469,6 +499,7 @@ def test_a_refused_transfer_is_a_callout_for_the_form(
     assert "HX-Retarget" not in resp.headers
     assert props[OWNER_FIELD] == account["sub"]
     assert client.recorded == []
+    assert "HX-Trigger" not in resp.headers
 
 
 def test_the_page_names_the_imagery_with_its_preview_and_facts():
