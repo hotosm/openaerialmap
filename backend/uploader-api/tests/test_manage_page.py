@@ -96,7 +96,9 @@ def imagery(monkeypatch):
     }
 
     def by_outcome():
-        broke = [u for u in state["uploads"] if u.status in ("Failed", "Error")]
+        broke = [
+            u for u in state["uploads"] if u.status in ("Failed", "Error", "Aborted")
+        ]
         return [u for u in state["uploads"] if u not in broke], broke
 
     async def count_unpublished(db, user_sub):
@@ -266,9 +268,9 @@ def test_old_failures_leave_the_list_to_published_imagery(
 
     assert "Failed 02" in resp.text
     assert "Failed 03" not in resp.text
-    assert "20 older uploads failed too." in resp.text
+    assert "20 older uploads did not finish." in resp.text
     assert 'href="/imagery?show=failed"' in resp.text
-    assert "Show all 23 failed uploads" in resp.text
+    assert "Show all 23 unfinished uploads" in resp.text
     assert resp.text.index("Show all 23") < resp.text.index("ward-5")
     # The rest are counted in their own view, not here.
     assert "1-4 of 4" in resp.text
@@ -300,7 +302,7 @@ def test_the_way_to_older_failures_follows_the_last_one_listed(
 
     assert "Failed 01" in first.text
     assert "show=failed" not in first.text
-    assert "1 older upload failed too." in second.text
+    assert "1 older upload did not finish." in second.text
     assert second.text.index("Failed 02") < second.text.index("show=failed")
 
 
@@ -321,7 +323,7 @@ def test_failed_uploads_have_a_list_of_their_own(
         second = client.get("/imagery?show=failed&page=2", headers=_HTMX)
 
     assert resp.status_code == status.HTTP_200_OK
-    assert "Failed uploads" in resp.text
+    assert "Unfinished uploads" in resp.text
     assert 'href="/imagery">' in resp.text
     assert "Error 19" in resp.text
     assert "Error 20" not in resp.text
@@ -340,8 +342,24 @@ def test_no_failed_uploads_says_so(client, account, signed_in, imagery):
     with client:
         resp = client.get("/imagery?show=failed")
 
-    assert "You have no failed uploads." in resp.text
+    assert "You have no unfinished uploads." in resp.text
     assert "You have no imagery yet." not in resp.text
+
+
+def test_an_abandoned_upload_is_listed_as_it_ended_not_as_a_failure(
+    client, account, signed_in, member_of, imagery
+):
+    signed_in(account)
+    member_of()
+    imagery["uploads"] = [*_uploads("Converting", 1), *_uploads("Aborted", 1)]
+    imagery["items"] = [_item("ward-5", account["sub"])]
+
+    with client:
+        resp = client.get("/imagery")
+
+    text = resp.text
+    assert text.index("Converting 00") < text.index("Aborted 00") < text.index("ward-5")
+    assert '<wa-tag variant="neutral" size="s"\n              >Aborted</wa-tag' in text
 
 
 def test_htmx_gets_the_list_alone_unless_it_restores_history(

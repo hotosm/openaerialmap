@@ -19,7 +19,7 @@
   </wa-callout>
   {% endif %} {% if not rows %}
   <p class="oam-muted">
-    {% if show_failed %}You have no failed uploads.{% else %}You have no imagery yet. Start from
+    {% if show_failed %}You have no unfinished uploads.{% else %}You have no imagery yet. Start from
     the Upload tab.{% endif %}
   </p>
   {% else %}
@@ -121,8 +121,8 @@
       {% if older_failures and loop.index == paging.uploads_limit %}
       <tr role="row" class="oam-imagery-list__more">
         <td role="cell" colspan="6">
-          {{ older_failures }} older upload{{ "s" if older_failures > 1 }} failed too.
-          <a href="/imagery?show=failed">Show all {{ failures }} failed uploads</a>
+          {{ older_failures }} older upload{{ "s" if older_failures > 1 }} did not finish.
+          <a href="/imagery?show=failed">Show all {{ failures }} unfinished uploads</a>
         </td>
       </tr>
       {% endif %} {% endfor %}
