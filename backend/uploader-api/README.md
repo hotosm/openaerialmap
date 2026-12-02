@@ -210,7 +210,8 @@ by the uploading account.
 
 Imagery is managed from the list at `/imagery`; My imagery in Browse links
 to it, and `/imagery/{item_id}` opens it with one image's edit dialog. It
-shows the latest failed uploads; `/imagery?show=failed` lists them all. The
+shows the last 3 uploads that failed or were abandoned; `/imagery?show=failed`
+lists them all. The
 transfer form posts to `/imagery/{item_id}/owner` through HTMX and moves the
 imagery to the caller (`hotosm|<sub>`) or to an organisation they belong to
 (`hotosm-org|<id>`). The caller must own the

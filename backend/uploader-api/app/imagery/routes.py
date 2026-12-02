@@ -404,7 +404,7 @@ def _signed_out(request: Request) -> Response:
 
 
 async def _failed_list(db: AsyncConnection, user_sub: str, page: str) -> dict[str, Any]:
-    """Build the list of every upload of the caller's that failed."""
+    """Build the list of every upload of the caller's that failed or was abandoned."""
     _, failures = await DbUpload.count_unpublished(db, user_sub)
     paging = listing.window(page, uploads=failures, items=0)
     uploads = await DbUpload.failed(
@@ -523,7 +523,7 @@ async def manage_page(
 ) -> Response:
     """List the caller's imagery: unpublished uploads first, then published Items.
 
-    `show=failed` lists every upload that failed instead.
+    `show=failed` lists every upload that failed or was abandoned instead.
     """
     if auth_user is None:
         return _signed_out(request)
