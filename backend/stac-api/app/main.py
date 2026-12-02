@@ -10,7 +10,7 @@ NOTE the API docs can be found here: https://api.imagery.hotosm.org/stac/api.htm
 import os
 from contextlib import asynccontextmanager
 
-import orjson
+from app.search import SearchClient
 from app.settings import Settings
 from asyncpg.exceptions import InvalidParameterValueError
 from brotli_asgi import BrotliMiddleware
@@ -44,7 +44,6 @@ from stac_fastapi.extensions.core.free_text import FreeTextConformanceClasses
 from stac_fastapi.extensions.core.query import QueryConformanceClasses
 from stac_fastapi.extensions.core.sort import SortConformanceClasses
 from stac_fastapi.extensions.third_party import BulkTransactionExtension
-from stac_fastapi.pgstac.core import CoreCrudClient
 from stac_fastapi.pgstac.db import close_db_connection, connect_to_db
 from stac_fastapi.pgstac.extensions import QueryExtension
 from stac_fastapi.pgstac.extensions.filter import FiltersClient
@@ -214,11 +213,10 @@ api = StacApi(
     ),
     settings=settings,
     extensions=application_extensions,
-    client=CoreCrudClient(pgstac_search_model=post_request_model),
+    client=SearchClient(pgstac_search_model=post_request_model),
     # Malformed GET `query`/`filter` values are client errors, not 500s.
     exceptions={
         **DEFAULT_STATUS_CODES,
-        orjson.JSONDecodeError: 400,
         LarkError: 400,
         InvalidParameterValueError: 400,
     },
