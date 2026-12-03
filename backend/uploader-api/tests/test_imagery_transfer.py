@@ -619,7 +619,7 @@ def test_the_page_names_the_imagery_with_its_preview_and_facts():
         ("Captured", "1 May 2026"),
         ("Resolution", "0.05 m"),
         ("Provider", "Mappers"),
-        ("Licence", "CC-BY-4.0"),
+        ("License", "CC-BY-4.0"),
     ]
 
 
@@ -634,3 +634,17 @@ def test_providers_of_another_shape_show_no_provider(providers):
     item = {"id": "item-1", "properties": {"providers": providers}}
 
     assert routes._summary(item)["facts"] == []
+
+
+def test_a_date_range_is_captured_when_it_ends():
+    """Browse shows the end of a range, so the list does too."""
+    item = {
+        "id": "item-1",
+        "properties": {
+            "datetime": None,
+            "start_datetime": "2026-04-28T00:00:00Z",
+            "end_datetime": "2026-05-01T00:00:00Z",
+        },
+    }
+
+    assert routes._summary(item)["facts"] == [("Captured", "1 May 2026")]

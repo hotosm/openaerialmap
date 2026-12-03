@@ -115,23 +115,24 @@ _INVALID = {
         f"Name the sensor in up to {MAX_METADATA_VALUE_LENGTH} characters. Once "
         "set, it cannot be left empty."
     ),
-    "license": "Choose a licence from the list.",
+    "license": "Choose a license from the list.",
 }
 
-# What to tell the user when a licence change is refused.
+# What to tell the user when a licence change is refused. "License" as the
+# upload form and Browse spell it.
 _LICENCE_REFUSED = {
     LicenceNotOffered: (
-        "OpenAerialMap does not offer that licence. Choose CC-BY 4.0, "
+        "OpenAerialMap does not offer that license. Choose CC-BY 4.0, "
         "CC BY-NC 4.0 or CC BY-SA 4.0."
     ),
     LicenceMoreRestrictive: (
-        "People already use this imagery under its current licence, so it can "
-        "only change to a less restrictive one. Keep the current licence or "
+        "People already use this imagery under its current license, so it can "
+        "only change to a less restrictive one. Keep the current license or "
         "choose one that allows more."
     ),
     LicenceNotChangeable: (
-        "This imagery is under a licence OpenAerialMap cannot change. Leave "
-        "the licence as it is."
+        "This imagery is under a license OpenAerialMap cannot change. Leave "
+        "the license as it is."
     ),
 }
 
@@ -259,7 +260,12 @@ def _date(value: str | None) -> str | None:
 def _summary(item: dict[str, Any]) -> dict[str, Any]:
     """Describe the imagery for its page: a preview and a few facts."""
     props = item.get("properties", {})
-    captured = _date(props.get("datetime") or props.get("start_datetime"))
+    # A range ends when the imagery was last captured; Browse shows that date too.
+    captured = _date(
+        props.get("datetime")
+        or props.get("end_datetime")
+        or props.get("start_datetime")
+    )
     gsd = props.get("gsd")
     # Only our pipeline promises a list of objects here.
     providers = props.get("providers")
@@ -277,7 +283,7 @@ def _summary(item: dict[str, Any]) -> dict[str, Any]:
                     f"{gsd:.2f} m" if isinstance(gsd, int | float) else None,
                 ),
                 ("Provider", provider),
-                ("Licence", props.get("license")),
+                ("License", props.get("license")),
             )
             if value
         ],
