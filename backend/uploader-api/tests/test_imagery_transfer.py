@@ -5,6 +5,7 @@ import uuid
 from pathlib import Path
 from unittest.mock import MagicMock
 
+import psycopg
 import pytest
 from litestar import Router
 from litestar import status_codes as status
@@ -577,6 +578,25 @@ def test_the_dialog_closes_when_its_imagery_changes(
         resp = client.get("/imagery/item-1/transfer", headers=_HTMX)
 
     assert 'hx-on:imagery-changed="this.open = false"' in resp.text
+
+
+def test_a_catalogue_that_does_not_answer_is_a_503_in_the_dialog(
+    client, account, signed_in, member_of, monkeypatch
+):
+    signed_in(account)
+    member_of(_ORG)
+
+    async def down(item_id):
+        raise psycopg.OperationalError("connection refused")
+
+    monkeypatch.setattr(pgstac, "get_item", down)
+
+    with client:
+        resp = client.get("/imagery/item-1/transfer", headers=_HTMX)
+
+    assert resp.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+    assert "<wa-dialog" in resp.text
+    assert "The catalogue is not answering." in resp.text
 
 
 def test_the_page_names_the_imagery_with_its_preview_and_facts():

@@ -174,7 +174,14 @@ async def _editable_item(
     The caller must own the Item, or manage the organisation that does.
     """
     orgs = await _organisations(auth_user, request)
-    item = await pgstac.get_item(item_id)
+    try:
+        item = await pgstac.get_item(item_id)
+    except psycopg.Error:
+        log.warning("Could not read %s from pgstac", item_id, exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="The catalogue is not answering. Try again in a moment.",
+        ) from None
     if item is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=_NOT_FOUND)
     current = item.get("properties", {}).get(OWNER_FIELD)
