@@ -506,6 +506,12 @@ hotosm-auth {
   margin-bottom: 1rem;
 }
 
+/* Smaller help under the fields, so the details form fits a laptop screen. */
+.oam-dialog :is(wa-input, wa-select)::part(hint),
+.oam-dialog .oam-form .oam-muted {
+  font-size: var(--oam-text-x-small);
+}
+
 .oam-dialog-facts {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
@@ -690,6 +696,11 @@ hotosm-auth {
 /* A cell's lines read as one block; paragraph margins would space them apart. */
 .oam-imagery-list td > p {
   margin: 0;
+}
+
+/* Captured, owner and dates sit under the row's text, a step smaller than it. */
+.oam-imagery-list td > .oam-muted {
+  font-size: var(--oam-text-x-small);
 }
 
 /* Where the failures listed end, and the way to the rest. */
