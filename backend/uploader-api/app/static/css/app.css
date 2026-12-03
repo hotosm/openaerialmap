@@ -501,7 +501,7 @@ hotosm-auth {
   --width: 34rem;
 }
 
-/* A save or transfer notice sits above the form it answers, not against it. */
+/* A notice in a dialog sits above the form it answers, not against it. */
 .oam-dialog wa-callout {
   margin-bottom: 1rem;
 }
@@ -600,6 +600,11 @@ hotosm-auth {
 
 .oam-steps__todo {
   color: var(--oam-grey-500);
+}
+
+/* Empty until a dialog says what it did, so it takes no room until then. */
+.oam-imagery-notice:not(:empty) {
+  margin-bottom: 1rem;
 }
 
 /* The status of an upload opens its dialog, so it is a button that looks like its tag. */

@@ -1,10 +1,12 @@
 <!-- Removes itself once closed. The check skips the same event bubbling up
-     from the owner select's dropdown inside it. -->
+     from the owner select's dropdown inside it. A transfer raises
+     imagery-changed from the form inside, which closes it. -->
 <wa-dialog
   open
   label="Transfer imagery"
   class="oam-dialog"
   hx-on:wa-after-hide="if (event.target === this) this.remove()"
+  hx-on:imagery-changed="this.open = false"
 >
   {% if dialog_problem %}
   <wa-callout variant="{{ dialog_problem_variant }}">

@@ -14,6 +14,8 @@ content %}
     global mosaic next rebuilds, which it does every 15 minutes.
   </p>
   {% endif %}
+  <!-- Outside the list, so its polling leaves what a dialog said in place. -->
+  <div id="imagery-notice" class="oam-imagery-notice" role="status"></div>
   {% include "partials/imagery_list.html" %}
 </section>
 <!-- Dialogs open here, outside the list, so its polling leaves them alone. -->

@@ -1,5 +1,6 @@
 """Transferring published imagery to another owner, from its page in the uploader."""
 
+import re
 import uuid
 from pathlib import Path
 from unittest.mock import MagicMock
@@ -112,8 +113,8 @@ async def test_an_owner_can_hand_imagery_to_their_organisation(
 
     resp = await _transfer(db, account, owner=_ORG.owner_id)
 
-    assert resp.context["moved_to"] == "Mappers"
-    assert resp.context["owner_name"] == "Mappers"
+    assert resp.context["variant"] == "success"
+    assert resp.context["message"].startswith("Transferred Ward 5 <ortho> to Mappers.")
     assert props[OWNER_FIELD] == "hotosm-org|org-1"
     assert await _history(db) == [(account["sub"], "hotosm-org|org-1", account["sub"])]
 
@@ -135,9 +136,10 @@ async def test_a_member_only_sees(db, account, member_of, catalogue):
     member_of(organisations.Organisation(id="org-1", name="Mappers", role="member"))
     catalogue(_ORG.owner_id)
 
-    with pytest.raises(HTTPException) as err:
-        await _transfer(db, account, owner=account["sub"])
-    assert err.value.status_code == status.HTTP_403_FORBIDDEN
+    resp = await _transfer(db, account, owner=account["sub"])
+
+    assert resp.status_code == status.HTTP_403_FORBIDDEN
+    assert resp.context["variant"] == "danger"
 
 
 @pytest.mark.asyncio
@@ -148,9 +150,9 @@ async def test_someone_elses_imagery_cannot_be_moved(
     member_of(_ORG)
     catalogue(owner)
 
-    with pytest.raises(HTTPException) as err:
-        await _transfer(db, account, owner=account["sub"])
-    assert err.value.status_code == status.HTTP_403_FORBIDDEN
+    resp = await _transfer(db, account, owner=account["sub"])
+
+    assert resp.status_code == status.HTTP_403_FORBIDDEN
 
 
 @pytest.mark.asyncio
@@ -160,9 +162,9 @@ async def test_imagery_only_goes_to_the_callers_own_organisations(
     member_of(_ORG)
     props = catalogue(account["sub"])
 
-    with pytest.raises(HTTPException) as err:
-        await _transfer(db, account, owner=_OTHER_ORG.owner_id)
-    assert err.value.status_code == status.HTTP_403_FORBIDDEN
+    resp = await _transfer(db, account, owner=_OTHER_ORG.owner_id)
+
+    assert resp.status_code == status.HTTP_403_FORBIDDEN
     assert props[OWNER_FIELD] == account["sub"]
     assert await _history(db) == []
 
@@ -174,7 +176,8 @@ async def test_the_same_owner_changes_nothing(db, account, member_of, catalogue)
 
     resp = await _transfer(db, account, owner=account["sub"])
 
-    assert resp.context["moved_to"] is None
+    # The form again, not a transfer to report.
+    assert resp.template_name == "partials/imagery_owner.html"
     assert await _history(db) == []
 
 
@@ -188,8 +191,9 @@ async def test_imagery_handed_to_an_organisation_the_caller_only_belongs_to_is_g
 
     resp = await _transfer(db, account, owner=_OTHER_ORG.owner_id)
 
-    assert resp.context["can_edit"] is False
-    assert resp.context["choices"] == []
+    assert resp.context["message"].endswith(
+        "Only an owner or manager of Others can change it now."
+    )
 
 
 @pytest.mark.asyncio
@@ -197,9 +201,9 @@ async def test_unknown_imagery_is_a_404(db, account, member_of, catalogue):
     member_of(_ORG)
     catalogue(account["sub"])
 
-    with pytest.raises(HTTPException) as err:
-        await _transfer(db, account, item_id="nope", owner=_ORG.owner_id)
-    assert err.value.status_code == status.HTTP_404_NOT_FOUND
+    resp = await _transfer(db, account, item_id="nope", owner=_ORG.owner_id)
+
+    assert resp.status_code == status.HTTP_404_NOT_FOUND
 
 
 @pytest.mark.asyncio
@@ -233,10 +237,11 @@ async def test_a_change_made_meanwhile_is_not_overwritten(
 
     monkeypatch.setattr(pgstac, "get_item", someone_moved_it_first)
 
-    with pytest.raises(HTTPException) as err:
-        await _transfer(db, account, owner=_ORG.owner_id)
-    assert err.value.status_code == status.HTTP_409_CONFLICT
+    resp = await _transfer(db, account, owner=_ORG.owner_id)
+
+    assert resp.status_code == status.HTTP_409_CONFLICT
     assert props[OWNER_FIELD] == "hotosm|someone-else"
+    assert await _history(db) == []
 
 
 @pytest.mark.asyncio
@@ -247,9 +252,14 @@ async def test_a_choice_made_on_an_older_page_is_refused(
     member_of(_ORG, _OTHER_ORG)
     props = catalogue(_ORG.owner_id)
 
-    with pytest.raises(HTTPException) as err:
-        await _transfer(db, account, owner=_OTHER_ORG.owner_id, current=account["sub"])
-    assert err.value.status_code == status.HTTP_409_CONFLICT
+    resp = await _transfer(
+        db, account, owner=_OTHER_ORG.owner_id, current=account["sub"]
+    )
+
+    # The form shows the owner as it is now, and says why.
+    assert resp.status_code == status.HTTP_409_CONFLICT
+    assert resp.context["owner_id"] == _ORG.owner_id
+    assert resp.context["conflict"].endswith("It now belongs to Mappers.")
     assert props[OWNER_FIELD] == _ORG.owner_id
     assert await _history(db) == []
 
@@ -270,17 +280,17 @@ async def test_a_refused_write_leaves_no_record(
     catalogue(account["sub"])
     written_first = []
 
-    with pytest.raises(HTTPException):
-        # Held like `db_conn` holds the request's: an error rolls it back.
-        async with pool.connection() as db:
+    # Held like `db_conn` holds the request's, which commits on the way out.
+    async with pool.connection() as db:
 
-            async def changed(item_id, changes, *, expect=None):
-                written_first.append(await _records_by(db, account["sub"]))
-                raise pgstac.ItemChanged(OWNER_FIELD)
+        async def changed(item_id, changes, *, expect=None):
+            written_first.append(await _records_by(db, account["sub"]))
+            raise pgstac.ItemChanged(OWNER_FIELD)
 
-            monkeypatch.setattr(pgstac, "patch_properties", changed)
-            await _transfer(db, account, owner=_ORG.owner_id)
+        monkeypatch.setattr(pgstac, "patch_properties", changed)
+        resp = await _transfer(db, account, owner=_ORG.owner_id)
 
+    assert resp.status_code == status.HTTP_409_CONFLICT
     assert written_first == [1]
     async with pool.connection() as db:
         assert await _records_by(db, account["sub"]) == 0
@@ -373,7 +383,7 @@ def client(monkeypatch):
     return client
 
 
-def test_the_page_offers_the_owners_other_than_the_current_one(
+def test_the_page_offers_every_owner_with_the_current_one_chosen(
     client, account, signed_in, member_of, catalogue
 ):
     signed_in(account)
@@ -387,9 +397,16 @@ def test_the_page_offers_the_owners_other_than_the_current_one(
     # The title is whatever the contributor typed, so it is escaped.
     assert "Ward 5 &lt;ortho&gt;" in resp.text
     assert 'hx-post="/imagery/item-1/owner"' in resp.text
-    assert f'<wa-option value="{account["sub"]}">' in resp.text
-    assert '<wa-option value="hotosm-org|org-2">Others</wa-option>' in resp.text
-    assert '<wa-option value="hotosm-org|org-1">' not in resp.text
+    options = dict(re.findall(r'<wa-option value="([^"]*)"\s*>([^<]*)<', resp.text))
+    assert options == {
+        account["sub"]: "Yourself (A Name)",
+        "hotosm-org|org-1": "Mappers - current owner",
+        "hotosm-org|org-2": "Others",
+    }
+    select = re.search(r'<wa-select\s+name="owner"[^>]*>', resp.text)[0]
+    assert 'value="hotosm-org|org-1"' in select
+    # Transfer waits for another owner to be chosen.
+    assert '<wa-button type="submit" variant="brand" disabled>' in resp.text
 
 
 def test_the_page_asks_a_stranger_to_sign_in(client, signed_in, catalogue):
@@ -429,7 +446,7 @@ def test_the_page_explains_why_imagery_cannot_be_managed(  # noqa: PLR0913
     assert "hx-post" not in resp.text
 
 
-def test_the_form_swaps_in_the_new_owner(
+def test_a_transfer_closes_the_dialog_and_says_so_above_the_list(
     client, account, signed_in, member_of, catalogue
 ):
     signed_in(account)
@@ -445,13 +462,13 @@ def test_the_form_swaps_in_the_new_owner(
 
     assert resp.status_code == status.HTTP_200_OK
     assert props[OWNER_FIELD] == "hotosm-org|org-1"
-    # Errors land in the form; a success replaces the whole section.
-    assert resp.headers["HX-Retarget"] == "#imagery-owner"
-    assert resp.headers["HX-Reswap"] == "outerHTML"
-    assert "Transferred to Mappers." in resp.text
-    # The next choice is made against the owner just written.
-    assert 'name="current" value="hotosm-org|org-1"' in resp.text
+    assert resp.headers["HX-Retarget"] == "#imagery-notice"
+    assert resp.headers["HX-Reswap"] == "innerHTML"
+    assert '<wa-callout variant="success">' in resp.text
+    assert "Transferred Ward 5 &lt;ortho&gt; to Mappers." in resp.text
+    assert "<form" not in resp.text
     assert [c.new_value for c in client.recorded] == ["hotosm-org|org-1"]
+    # The dialog closes, and the list asks again, on the same event.
     assert "imagery-changed" in resp.headers["HX-Trigger"]
 
 
@@ -470,19 +487,17 @@ def test_handing_imagery_to_where_the_caller_is_only_a_member_leaves_no_way_to_e
         )
 
     assert resp.status_code == status.HTTP_200_OK
-    assert "Transferred to Others." in resp.text
+    assert resp.headers["HX-Retarget"] == "#imagery-notice"
+    assert "Transferred Ward 5 &lt;ortho&gt; to Others." in resp.text
     assert "Only an owner or manager of Others can change it now." in resp.text
-    # Closing is all that is left: no form, and no way back to the details.
-    assert 'data-dialog="close"' in resp.text
-    assert "<form" not in resp.text
-    assert "hx-get" not in resp.text
     # The list behind asks again, and drops its edit link.
     assert "imagery-changed" in resp.headers["HX-Trigger"]
 
 
-def test_a_refused_transfer_is_a_callout_for_the_form(
+def test_a_refusal_the_dialog_cannot_fix_closes_it(
     client, account, signed_in, member_of, catalogue
 ):
+    """Asking to close and open again would not help, so the list says why."""
     signed_in(account)
     member_of(_ORG)
     props = catalogue(account["sub"])
@@ -495,11 +510,73 @@ def test_a_refused_transfer_is_a_callout_for_the_form(
         )
 
     assert resp.status_code == status.HTTP_403_FORBIDDEN
-    assert "wa-callout" in resp.text
-    assert "HX-Retarget" not in resp.headers
+    assert resp.headers["HX-Retarget"] == "#imagery-notice"
+    assert '<wa-callout variant="danger">' in resp.text
+    assert "imagery-changed" in resp.headers["HX-Trigger"]
     assert props[OWNER_FIELD] == account["sub"]
     assert client.recorded == []
+
+
+def test_a_refusal_worth_trying_again_stays_in_the_form(
+    client, account, signed_in, monkeypatch, catalogue
+):
+    signed_in(account)
+    catalogue(account["sub"])
+
+    async def down(user_sub, session_token):
+        raise organisations.LoginUnavailable("down")
+
+    monkeypatch.setattr(organisations, "user_organisations", down)
+
+    with client:
+        resp = client.post(
+            "/imagery/item-1/owner",
+            data={"owner": _ORG.owner_id, "current": account["sub"]},
+            headers=_HTMX,
+        )
+
+    assert resp.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+    assert "wa-callout" in resp.text
+    assert "HX-Retarget" not in resp.headers
     assert "HX-Trigger" not in resp.headers
+
+
+def test_an_owner_changed_meanwhile_is_shown_in_the_form(
+    client, account, signed_in, member_of, catalogue
+):
+    signed_in(account)
+    member_of(_ORG, _OTHER_ORG)
+    catalogue(_ORG.owner_id)
+
+    with client:
+        resp = client.post(
+            "/imagery/item-1/owner",
+            data={"owner": _OTHER_ORG.owner_id, "current": account["sub"]},
+            headers=_HTMX,
+        )
+
+    assert resp.status_code == status.HTTP_409_CONFLICT
+    assert resp.headers["HX-Retarget"] == "#imagery-owner"
+    assert resp.headers["HX-Reswap"] == "outerHTML"
+    assert "It now belongs to Mappers." in resp.text
+    assert "open it again" not in resp.text
+    # The next choice is made against the owner stored now.
+    assert 'name="current" value="hotosm-org|org-1"' in resp.text
+    # The dialog stays open.
+    assert "HX-Trigger" not in resp.headers
+
+
+def test_the_dialog_closes_when_its_imagery_changes(
+    client, account, signed_in, member_of, catalogue
+):
+    signed_in(account)
+    member_of(_ORG)
+    catalogue(account["sub"])
+
+    with client:
+        resp = client.get("/imagery/item-1/transfer", headers=_HTMX)
+
+    assert 'hx-on:imagery-changed="this.open = false"' in resp.text
 
 
 def test_the_page_names_the_imagery_with_its_preview_and_facts():

@@ -1,12 +1,10 @@
-<!-- A save answers with this whole section, so the form and the values it
-     is compared against always match what was just written. -->
+<!-- A refusal lands in the result below; details that changed meanwhile
+     answer with this whole section, so the form and the values it is compared
+     against match the stored ones again. -->
 <section id="imagery-details">
-  {% if saved %}
-  <wa-callout variant="success">
-    <span
-      >Saved. My imagery shows the new details straight away; the map follows when the global
-      mosaic next rebuilds.</span
-    >
+  {% if conflict %}
+  <wa-callout variant="warning">
+    <span>{{ conflict }}</span>
   </wa-callout>
   {% elif unchanged %}
   <wa-callout variant="neutral">
