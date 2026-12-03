@@ -205,9 +205,9 @@ def test_unpublished_uploads_come_before_published_imagery(
     imagery["uploads"] = [
         DbUpload(
             id=str(uuid.uuid4()),
-            title="Still converting",
+            title="Still checking",
             filename="a.tif",
-            status="Converting",
+            status="Validating",
             created_at=datetime(2026, 11, 26, 10, 35, tzinfo=UTC),
         )
     ]
@@ -218,7 +218,10 @@ def test_unpublished_uploads_come_before_published_imagery(
         resp = client.get("/imagery")
 
     assert resp.status_code == status.HTTP_200_OK
-    assert resp.text.index("Still converting") < resp.text.index("ward-5")
+    assert resp.text.index("Still checking") < resp.text.index("ward-5")
+    # The step it is at, as the dialog names it, not the pipeline's status.
+    assert ">Checking</wa-tag" in resp.text
+    assert "Validating" not in resp.text
     assert 'aria-current="page">Manage' in resp.text
     assert "ward5.tif" in resp.text
     assert 'href="/imagery/ward-5"' in resp.text
@@ -613,7 +616,10 @@ def test_an_upload_in_progress_shows_where_it_got_to(
 ):
     signed_in(account)
     upload = _upload(
-        account, status="Converting", message="Converting to Cloud-Optimized GeoTIFF…"
+        account,
+        status="Converting",
+        message="Converting to Cloud-Optimized GeoTIFF…",
+        updated_at=datetime(2026, 11, 26, 10, 50, tzinfo=UTC),
     )
     own_uploads.uploads[upload.id] = upload
 
@@ -625,6 +631,9 @@ def test_an_upload_in_progress_shows_where_it_got_to(
     assert "26 Nov 2026, 10:35 UTC" in resp.text
     assert 'class="oam-steps__current"' in resp.text
     assert "Converting to Cloud-Optimized GeoTIFF…" in resp.text
+    # The last write is not when this step began, so it is not shown as one.
+    assert "Finished" not in resp.text
+    assert "10:50" not in resp.text
     # It keeps asking until the upload stops, without reopening the dialog.
     assert 'hx-trigger="every 5s"' in resp.text
     assert 'hx-select="#upload-detail"' in resp.text
@@ -655,12 +664,18 @@ def test_a_published_upload_leads_to_its_edit_dialog(
     client, account, signed_in, own_uploads
 ):
     signed_in(account)
-    upload = _upload(account, status="Succeeded")
+    upload = _upload(
+        account,
+        status="Succeeded",
+        updated_at=datetime(2026, 11, 26, 11, 2, tzinfo=UTC),
+    )
     own_uploads.uploads[upload.id] = upload
 
     with client:
         resp = client.get(f"/imagery/uploads/{upload.id}", headers=_HTMX)
 
+    assert "<dt>Finished</dt>" in resp.text
+    assert "26 Nov 2026, 11:02 UTC" in resp.text
     assert f'hx-get="/imagery/{upload.id}"' in resp.text
     assert "Edit imagery" in resp.text
     assert "every 5s" not in resp.text

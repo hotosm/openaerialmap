@@ -579,9 +579,23 @@ hotosm-auth {
   font-weight: var(--hot-font-weight-semibold);
 }
 
+/* Grey and turning, not red: a red ring next to a step reads as a failure. */
 .oam-steps li.oam-steps__current::before {
-  border-color: var(--oam-red);
   border-width: 0.1875rem;
+  border-top-color: var(--oam-grey-500);
+  animation: oam-turn 0.9s linear infinite;
+}
+
+@keyframes oam-turn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .oam-steps li.oam-steps__current::before {
+    animation: none;
+  }
 }
 
 .oam-steps__todo {

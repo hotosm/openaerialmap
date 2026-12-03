@@ -31,6 +31,9 @@
       {% if started %}
       <dt>Started</dt>
       <dd>{{ started }}</dd>
+      {% endif %} {% if finished %}
+      <dt>Finished</dt>
+      <dd>{{ finished }}</dd>
       {% endif %}
       <dt>File</dt>
       <dd>{{ upload.filename }}</dd>

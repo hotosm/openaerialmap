@@ -317,7 +317,7 @@ def _upload_row(upload: DbUpload) -> dict[str, Any]:
         "published": False,
         "title": upload.title or upload.filename,
         "filename": upload.filename,
-        "status": upload.status,
+        "status": listing.status_title(upload.status),
         "failed": upload.status in _FAILED,
         "pending": upload.status not in TERMINAL_STATUSES,
         "when": _date_label(upload.created_at) if upload.created_at else None,
@@ -598,14 +598,25 @@ async def _own_upload(
     return await DbUpload.get_owned(db, upload_id, user_sub)
 
 
+def _moment(when: datetime | None) -> str | None:
+    """Label a time down to the minute, in UTC."""
+    if when is None:
+        return None
+    when = when.astimezone(UTC)
+    return f"{_date_label(when)}, {when:%H:%M} UTC"
+
+
 def _upload_context(upload: DbUpload) -> dict[str, Any]:
     """Build what the upload dialog shows: the row, how far it got, and when."""
-    created = upload.created_at.astimezone(UTC) if upload.created_at else None
+    ended = upload.status in TERMINAL_STATUSES
     return {
         "upload": _upload_row(upload),
         "steps": listing.upload_steps(upload.status),
         "succeeded": upload.status == UploadStatus.SUCCEEDED,
-        "started": f"{_date_label(created)}, {created:%H:%M} UTC" if created else None,
+        "started": _moment(upload.created_at),
+        # Nothing writes to an upload once it ends, so its last write is the end.
+        # While it runs, parts arriving move it too, so it says nothing then.
+        "finished": _moment(upload.updated_at) if ended else None,
     }
 
 
