@@ -48,6 +48,7 @@ def test_create_collection():
     root = pystac.Catalog.from_file(DATA / "catalog.json")
     collection = opendata.create_collection(CATALOG, root)
 
+    assert collection.title == "Disaster Data Releases from Planet Labs PBC"
     assert collection.license == "CC-BY-NC-4.0"
     assert license_link_titles(collection) == LICENSE_LINK_TITLES
     collection.validate()

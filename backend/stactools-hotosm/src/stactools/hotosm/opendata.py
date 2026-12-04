@@ -221,7 +221,7 @@ def create_collection(
     """Rewrite a provider Catalog as an OAM Collection."""
     collection = Collection(
         id=catalog.collection_id,
-        title=root.description,
+        title=root.title or root.description,
         description=catalog.collection_description,
         extent=Extent(
             spatial=SpatialExtent([[-180.0, -90.0, 180.0, 90.0]]),
