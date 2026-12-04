@@ -177,6 +177,7 @@ class OpenDataCatalog:
     # collection-to-item inheritance (the Commons extension was removed in
     # 2020), so a harvester has to copy it down or Item consumers see nothing.
     license: str | None = None
+    license_links: list[Link] = field(default_factory=list)
     # Fetch each browse asset's Content-Length at ingest. Off by default: it
     # costs one HEAD per new Item, so only enable it for providers who publish
     # no size of their own.
@@ -220,13 +221,13 @@ def create_collection(
     """Rewrite a provider Catalog as an OAM Collection."""
     collection = Collection(
         id=catalog.collection_id,
-        title=root.description,
+        title=root.title or root.description,
         description=catalog.collection_description,
         extent=Extent(
             spatial=SpatialExtent([[-180.0, -90.0, 180.0, 90.0]]),
             temporal=TemporalExtent([temporal_extent_start, temporal_extent_end]),
         ),
-        license=root.extra_fields["license"],
+        license=catalog.license or root.extra_fields["license"],
         providers=catalog.providers,
     )
 
@@ -237,6 +238,8 @@ def create_collection(
             {"catalog_id": unique_catalog_ids},
             maxcount=len(unique_catalog_ids) + 1,
         )
+
+    collection.add_links([link.clone() for link in catalog.license_links])
 
     if catalog_self_link := root.get_self_href():
         collection.add_link(
@@ -346,6 +349,8 @@ def create_item(catalog: OpenDataCatalog, item: Item) -> Item:
                 media_type=MediaType.JSON,
             )
         )
+
+    oam_item.add_links([link.clone() for link in catalog.license_links])
 
     add_alternate_assets(oam_item)
 

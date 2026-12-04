@@ -1,0 +1,33 @@
+{
+ "type": "Collection",
+ "stac_version": "1.1.0",
+ "id": "post-event",
+ "description": "Post-event 50 cm Planet SkySat and Pelican collects acquired 26–28 June 2026 over the locations affected by the 24 June 2026 Venezuela earthquake — Caracas, La Guaira, Catia La Mar, Puerto Cabello, Valencia, Independencia & Ocumare de la Costa, and Yumare. Each Item is one scene (titled by location and time) bundling the available visual, pansharpened-analytic and usable-data-mask COGs; filter by the `location` / `location_slug` properties.",
+ "license": "CC-BY-NC-4.0",
+ "extent": {
+  "spatial": {
+   "bbox": [
+    [
+     -68.70820830512001,
+     10.089957947011598,
+     -66.74220984464665,
+     10.7255755086354
+    ]
+   ]
+  },
+  "temporal": {
+   "interval": [
+    [
+     "2026-06-26T11:20:57.920000Z",
+     "2026-06-28T12:20:47.540000Z"
+    ]
+   ]
+  }
+ },
+ "links": [
+  {
+   "rel": "item",
+   "href": "./caracas/items/20260626_123541_ssc5_u0001/20260626_123541_ssc5_u0001.json"
+  }
+ ]
+}

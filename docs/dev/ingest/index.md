@@ -27,7 +27,7 @@ or an external catalogue.
 | --------------------------- | ------------------------------------------------- | ------------------ |
 | OAM uploader                | Argo workflow in `backend/uploader-api/pipeline`  | Once per upload    |
 | Legacy OAM API              | `stac-ingest-oam` CronJob                         | Every 30 minutes   |
-| Maxar and Vantor            | One `stac-ingest-<provider>` CronJob per provider | Every 3 hours      |
+| Maxar, Planet and Vantor    | One `stac-ingest-<provider>` CronJob per provider | Every 3 hours      |
 | Copernicus GLO-30 elevation | `stac-ingest-glo30` Job                           | Once when deployed |
 
 The Jobs and CronJobs are defined in
@@ -59,6 +59,7 @@ Each scheduled imagery sync needs either `--uploaded-since <seconds>` or
 | `sync-oam`    | Upload date from the legacy API   |
 | `sync-maxar`  | Event date from `event_info.json` |
 | `sync-vantor` | Item `published` date             |
+| `sync-planet` | None: walks the whole catalogue   |
 
 Use a generous window. Existing Items are skipped before conversion, so the
 main cost is reading more source metadata. A window that is too narrow can
