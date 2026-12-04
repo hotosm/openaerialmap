@@ -29,7 +29,12 @@ log = logging.getLogger(__name__)
 
 GROUPS = ("hosted", "federated")
 HOSTED = ["openaerialmap"]
-FEDERATED = ["maxar-opendata", "vantor-opendata", "noaa-emergency-response"]
+FEDERATED = [
+    "maxar-opendata",
+    "planet-opendata",
+    "vantor-opendata",
+    "noaa-emergency-response",
+]
 # An elevation model, not imagery.
 EXCLUDED = ["cop-dem-glo-30"]
 GSD_CLASSES = ("under_10cm", "10_50cm", "over_50cm", "unknown")
