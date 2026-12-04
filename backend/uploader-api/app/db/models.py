@@ -1,6 +1,7 @@
 """Dataclass models for the user mirror and persisted upload state."""
 
 import logging
+import uuid
 from dataclasses import asdict, dataclass, is_dataclass
 from datetime import datetime
 from enum import StrEnum
@@ -167,6 +168,9 @@ class DbUpload:
     checksum: str | None = None
     # Non-fatal notice shown with the status (e.g. duplicate bytes detected).
     warning: str | None = None
+    # Organisation the imagery is published for, as `hotosm-org|<id>`. None:
+    # the uploading account owns it.
+    owner_id: str | None = None
 
     def __post_init__(self) -> None:
         """Normalise the primary key to the `str` this class advertises.
@@ -373,20 +377,70 @@ class DbUpload:
             return await cur.fetchone()
 
     @classmethod
-    async def for_user(
-        cls, db: AsyncConnection, user_sub: str, limit: int = 50
-    ) -> list[Self]:
-        """List a user's most recent uploads, newest first.
+    async def count_unpublished(
+        cls, db: AsyncConnection, user_sub: str
+    ) -> tuple[int, int]:
+        """Count a user's unpublished uploads: the ones not failed, and the failed.
 
-        Bounded because the page polls this every five seconds.
+        A success is listed from the catalogue instead. An abandoned upload counts
+        as failed: it will not finish either.
         """
+        cur = await db.execute(
+            "SELECT "
+            "count(*) FILTER (WHERE status NOT IN ('Failed', 'Error', 'Aborted')), "
+            "count(*) FILTER (WHERE status IN ('Failed', 'Error', 'Aborted')) "
+            "FROM uploads WHERE user_sub = %(s)s AND status <> 'Succeeded';",
+            {"s": user_sub},
+        )
+        return await cur.fetchone()
+
+    @classmethod
+    async def unpublished(
+        cls, db: AsyncConnection, user_sub: str, *, limit: int, offset: int
+    ) -> list[Self]:
+        """List a page of a user's unpublished uploads, failures last, newest first."""
         async with db.cursor(row_factory=class_row(cls)) as cur:
             await cur.execute(
                 "SELECT * FROM uploads WHERE user_sub = %(s)s "
-                "ORDER BY created_at DESC LIMIT %(n)s;",
-                {"s": user_sub, "n": limit},
+                "AND status <> 'Succeeded' "
+                "ORDER BY status IN ('Failed', 'Error', 'Aborted'), "
+                "created_at DESC, id "
+                "LIMIT %(n)s OFFSET %(o)s;",
+                {"s": user_sub, "n": limit, "o": offset},
             )
             return await cur.fetchall()
+
+    @classmethod
+    async def failed(
+        cls, db: AsyncConnection, user_sub: str, *, limit: int, offset: int
+    ) -> list[Self]:
+        """List a page of a user's failed or abandoned uploads, newest first."""
+        async with db.cursor(row_factory=class_row(cls)) as cur:
+            await cur.execute(
+                "SELECT * FROM uploads WHERE user_sub = %(s)s "
+                "AND status IN ('Failed', 'Error', 'Aborted') "
+                "ORDER BY created_at DESC, id LIMIT %(n)s OFFSET %(o)s;",
+                {"s": user_sub, "n": limit, "o": offset},
+            )
+            return await cur.fetchall()
+
+    @classmethod
+    async def filenames(cls, db: AsyncConnection, ids: list[str]) -> dict[str, str]:
+        """Map Item ids to the file uploaded for them, where there was an upload."""
+        # Imported Items have ids that are not UUIDs, and the column would refuse them.
+        upload_ids = []
+        for item_id in ids:
+            try:
+                upload_ids.append(uuid.UUID(item_id))
+            except ValueError:
+                continue
+        if not upload_ids:
+            return {}
+        cur = await db.execute(
+            "SELECT id, filename FROM uploads WHERE id = ANY(%(ids)s);",
+            {"ids": upload_ids},
+        )
+        return {str(row[0]): row[1] for row in await cur.fetchall() if row[1]}
 
     @classmethod
     async def anonymous_by_ids(
@@ -547,3 +601,39 @@ class DbUpload:
                 },
             )
             return await cur.fetchone() is not None
+
+
+@dataclass(slots=True)
+class DbImageryChange:
+    """A change made to published imagery through the uploader, for the record."""
+
+    item_id: str
+    field: str  # The Item property that changed, e.g. `oam:owner_id`.
+    actor_sub: str
+    old_value: str | None = None
+    new_value: str | None = None
+    id: int | None = None
+    changed_at: datetime | None = None
+
+    @classmethod
+    async def create(cls, db: AsyncConnection, change: Self) -> Self:
+        """Record a change."""
+        async with db.cursor(row_factory=class_row(cls)) as cur:
+            await cur.execute(
+                """
+                INSERT INTO imagery_changes
+                    (item_id, field, actor_sub, old_value, new_value)
+                VALUES
+                    (%(item_id)s, %(field)s, %(actor_sub)s, %(old_value)s,
+                     %(new_value)s)
+                RETURNING *;
+                """,
+                {
+                    "item_id": change.item_id,
+                    "field": change.field,
+                    "actor_sub": change.actor_sub,
+                    "old_value": change.old_value,
+                    "new_value": change.new_value,
+                },
+            )
+            return await cur.fetchone()
