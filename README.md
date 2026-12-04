@@ -1,7 +1,7 @@
 <!-- markdownlint-disable -->
 <p align="center">
     <!-- github-banner-start -->
-    <img src="https://raw.githubusercontent.com/hotosm/openaerialmap/main/docs/images/hot_logo.png" alt="HOTOSM Logo" width="25%" height="auto" />
+    <img src="https://raw.githubusercontent.com/hotosm/openaerialmap/main/docs/images/hot_logo.png" alt="HOTTTOSM Logo" width="25%" height="auto" />
     <!-- github-banner-end -->
 </p>
 
