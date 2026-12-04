@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Add `dump-planet` and `sync-planet` for Planet's disaster data catalogue.
+- Add `OpenDataCatalog.license_links` to link a provider's licence and waivers.
 - Add `dump-vantor` and `sync-vantor` for the Vantor Open Data Program.
 - Add a shared `OpenDataCatalog` provider registry.
 - Find Items by walking a provider's static STAC catalog by default, so a

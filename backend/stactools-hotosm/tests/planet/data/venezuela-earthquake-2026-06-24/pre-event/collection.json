@@ -1,0 +1,37 @@
+{
+ "type": "Collection",
+ "stac_version": "1.1.0",
+ "id": "pre-event",
+ "description": "Planet Global Quarterly Mosaic for Q1 2026 over the affected region of coastal Venezuela — a cloud-free medium-resolution (~4.8 m) RGB basemap from before the 24 June 2026 earthquake, for before/after comparison. 40 tile Items (each with a quad thumbnail) plus a 41st Item carrying the merged whole-region COGs.",
+ "license": "CC-BY-NC-4.0",
+ "extent": {
+  "spatial": {
+   "bbox": [
+    [
+     -68.37890624044671,
+     10.141931684792462,
+     -66.09374999076411,
+     10.833305982211
+    ]
+   ]
+  },
+  "temporal": {
+   "interval": [
+    [
+     "2026-01-01T00:00:00Z",
+     "2026-03-31T23:59:59Z"
+    ]
+   ]
+  }
+ },
+ "links": [
+  {
+   "rel": "item",
+   "href": "./quarterly-mosaic/items/quarterly-mosaic-2026Q1.json"
+  },
+  {
+   "rel": "item",
+   "href": "./quarterly-mosaic/items/L15-0635E-1082N.json"
+  }
+ ]
+}

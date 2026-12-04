@@ -97,6 +97,7 @@ export const COLLECTION_LABELS: Record<string, string> = {
   openaerialmap: "OpenAerialMap",
   "vantor-opendata": "Vantor Open Data",
   "maxar-opendata": "Maxar Open Data",
+  "planet-opendata": "Planet Disaster Data",
   "noaa-emergency-response": "NOAA Emergency Response",
   "cop-dem-glo-30": "Copernicus DEM GLO-30",
 };

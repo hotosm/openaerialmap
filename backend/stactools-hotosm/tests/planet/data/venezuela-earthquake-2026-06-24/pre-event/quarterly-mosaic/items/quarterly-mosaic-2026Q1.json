@@ -1,0 +1,57 @@
+{
+ "type": "Feature",
+ "stac_version": "1.1.0",
+ "id": "quarterly-mosaic-2026Q1",
+ "geometry": {
+  "type": "Polygon",
+  "coordinates": [
+   [
+    [
+     -68.37890624044671,
+     10.141931684792462
+    ],
+    [
+     -66.09374999076411,
+     10.141931684792462
+    ],
+    [
+     -66.09374999076411,
+     10.833305982211
+    ],
+    [
+     -68.37890624044671,
+     10.833305982211
+    ],
+    [
+     -68.37890624044671,
+     10.141931684792462
+    ]
+   ]
+  ]
+ },
+ "bbox": [
+  -68.37890624044671,
+  10.141931684792462,
+  -66.09374999076411,
+  10.833305982211
+ ],
+ "properties": {
+  "datetime": null,
+  "start_datetime": "2026-01-01T00:00:00Z",
+  "end_datetime": "2026-03-31T23:59:59Z",
+  "gsd": 4.777,
+  "title": "Pre-event quarterly mosaic — all 40 quads merged (Q1 2026)"
+ },
+ "assets": {
+  "mosaic": {
+   "href": "../quarterly-mosaic-2026Q1_display.tif",
+   "type": "image/tiff; application=geotiff; profile=cloud-optimized",
+   "roles": [
+    "data",
+    "visual",
+    "overview"
+   ]
+  }
+ },
+ "links": []
+}
