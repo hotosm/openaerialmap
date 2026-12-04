@@ -1,7 +1,7 @@
 # STAC Tools for Humanitarian OpenStreetMap Team's OpenAerialMap
 
 Builds OpenAerialMap STAC Items and Collections from the legacy metadata API,
-Maxar, and Vantor.
+Maxar, Planet, and Vantor.
 
 Third-party catalogs are registered in `src/stactools/hotosm/catalogs.py`. See
 [Add a data provider](../../docs/dev/ingest/new-provider.md).

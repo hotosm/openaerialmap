@@ -1,0 +1,56 @@
+{
+ "type": "Feature",
+ "stac_version": "1.1.0",
+ "id": "20260626_123541_ssc5_u0001",
+ "geometry": {
+  "type": "Polygon",
+  "coordinates": [
+   [
+    [
+     -66.9243774927595,
+     10.405549754128678
+    ],
+    [
+     -66.8460140633429,
+     10.405549754128678
+    ],
+    [
+     -66.8460140633429,
+     10.560706061390148
+    ],
+    [
+     -66.9243774927595,
+     10.560706061390148
+    ],
+    [
+     -66.9243774927595,
+     10.405549754128678
+    ]
+   ]
+  ]
+ },
+ "bbox": [
+  -66.9243774927595,
+  10.405549754128678,
+  -66.8460140633429,
+  10.560706061390148
+ ],
+ "properties": {
+  "datetime": "2026-06-26T12:35:41.566000Z",
+  "gsd": 0.87,
+  "title": "Caracas — 2026-06-26 12:35 UTC",
+  "constellation": "skysat",
+  "pl:item_type": "SkySatCollect"
+ },
+ "assets": {
+  "visual": {
+   "href": "./20260626_123541_ssc5_u0001_visual.tif",
+   "type": "image/tiff; application=geotiff; profile=cloud-optimized",
+   "roles": [
+    "data",
+    "visual"
+   ]
+  }
+ },
+ "links": []
+}

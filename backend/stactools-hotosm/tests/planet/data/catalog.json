@@ -1,0 +1,12 @@
+{
+ "type": "Catalog",
+ "stac_version": "1.1.0",
+ "id": "disasterdata",
+ "description": "Planet Crisis Response Program imagery for major disaster events — earthquakes, floods, storms, wildfires and human-made disasters — as a single browsable STAC / Portolan catalog. Each event is a self-contained sub-catalog with pre- and post-event high-resolution COGs (visual, pansharpened-analytic and usable-data masks), organised by affected location. Imagery © Planet Labs PBC, licensed CC-BY-NC-4.0 (non-commercial).",
+ "links": [
+  {
+   "rel": "child",
+   "href": "./venezuela-earthquake-2026-06-24/catalog.json"
+  }
+ ]
+}
