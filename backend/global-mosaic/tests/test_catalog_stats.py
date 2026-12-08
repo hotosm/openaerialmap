@@ -8,7 +8,7 @@ import json
 import logging
 import os
 import re
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import catalog_stats
 import gen_coverage_vector
@@ -26,10 +26,22 @@ LICENSES = {
 
 
 def item(
-    iid, cid, year, km2=None, x=0, size=0.01, platform=None, visual=None, **props
+    iid,
+    cid,
+    year,
+    km2=None,
+    x=0,
+    size=0.01,
+    platform=None,
+    visual=None,
+    outline=False,
+    **props,
 ) -> dict:
-    """An item on a square footprint, captured on 1 January of `year`."""
+    """An item on a square footprint, captured on 1 January of `year`. With
+    `outline`, the square has a point mid-edge, like a traced outline."""
     ring = [[x, 0], [x + size, 0], [x + size, size], [x, size], [x, 0]]
+    if outline:
+        ring = [[x, 0], [x + size / 2, 0], *ring[1:]]
     if km2 is not None:
         props["oam:footprint_area"] = km2 * 1e6
     if platform:
@@ -50,6 +62,11 @@ def item(
 def cog(width, height, size) -> dict:
     """A visual asset recording its pixel dimensions and file size."""
     return {"proj:shape": [height, width], "file:size": size}
+
+
+def days_ago(days) -> str:
+    """An added date relative to now: the query compares it with now()."""
+    return (datetime.now(UTC) - timedelta(days=days)).isoformat()
 
 
 OAM, CC = "openaerialmap", "CC-BY-4.0"
@@ -73,6 +90,7 @@ ITEMS = [
         license=CC,
         visual=cog(200, 100, 1e9),
         created="2024-01-05T10:00:00Z",
+        **{"oam:footprint_source": "mask"},  # exact, though only four corners
     ),
     # No license of its own: falls back to the collection's. Records pixels only.
     item(
@@ -110,10 +128,27 @@ ITEMS = [
         item(f"maxar-{n}", "maxar-opendata", 2023, 10, x=n, gsd=0.3, catalog_id="c")
         for n in (1, 2, 3)
     ],
-    # 0.5 m sits on the upper bound, so it lands in the coarsest class.
-    item("vantor", "vantor-opendata", 2024, 5, gsd=0.5),
+    # Maxar records no added date. 0.5 m sits on the upper bound, so it lands
+    # in the coarsest class. Vantor's footprint is a traced outline.
+    item(
+        "vantor",
+        "vantor-opendata",
+        2024,
+        5,
+        gsd=0.5,
+        outline=True,
+        published=days_ago(3),
+    ),
     # A zero GSD counts as unknown; no platform falls back to the default.
-    item("noaa", "noaa-emergency-response", 2024, 4, gsd=0),
+    # Same square as vantor, in another class.
+    item(
+        "noaa",
+        "noaa-emergency-response",
+        2024,
+        4,
+        gsd=0,
+        ingestion_datetime=days_ago(100),
+    ),
     item("dem", "cop-dem-glo-30", 2021, gsd=30),
 ]
 
@@ -195,7 +230,7 @@ def test_hosted_pixels_and_size(docs):
     # drone 1 GB + both duplicate copies 0.3 GB each + continent 0.01 GB
     assert hosted["size_gb"] == 1.61
     # year-26 has no visual asset; aircraft has no file:size
-    assert hosted["items_without"] == {"pixels": 1, "size": 2}
+    assert hosted["items_without"] == {"added_date": 1, "pixels": 1, "size": 2}
     assert "pixels" not in docs["index.json"]["federated"]
 
 
@@ -209,7 +244,76 @@ def test_hosted_unique_area(docs, square_km2):
     assert unique["over_50cm"] == unique["unknown"] == 0
     # The classes overlap at x=0, so the total is less than their sum.
     assert unique["total"] == approx(2 * square_km2, rel=1e-2)
-    assert "unique_area_km2" not in docs["index.json"]["federated"]
+
+
+def test_federated_unique_area(docs, square_km2):
+    """Three Maxar squares side by side; vantor and noaa share a fourth."""
+    unique = docs["index.json"]["federated"]["unique_area_km2"]
+    approx = pytest.approx
+    assert unique["10_50cm"] == approx(3 * square_km2, rel=1e-2)
+    assert unique["over_50cm"] == unique["unknown"] == approx(square_km2, rel=1e-2)
+    assert unique["total"] == approx(4 * square_km2, rel=1e-2)
+
+
+def test_coverage_geojson(docs):
+    coverage = docs["coverage.geojson"]
+    assert coverage["type"] == "FeatureCollection"
+    # Only classes with ground: hosted has nothing over 50 cm or unknown.
+    assert sorted(
+        (f["properties"]["group"], f["properties"]["gsd_class"])
+        for f in coverage["features"]
+    ) == [
+        ("federated", "10_50cm"),
+        ("federated", "over_50cm"),
+        ("federated", "unknown"),
+        ("hosted", "10_50cm"),
+        ("hosted", "under_10cm"),
+    ]
+    index = docs["index.json"]
+    for f in coverage["features"]:
+        p = f["properties"]
+        assert (
+            p["unique_area_km2"] == index[p["group"]]["unique_area_km2"][p["gsd_class"]]
+        )
+        # Back in WGS84 degrees, around the fixture squares.
+        lons = [pt[0] for poly in _polygons(f["geometry"]) for pt in poly[0]]
+        assert -1 < min(lons) and max(lons) < 11
+
+
+def _polygons(geometry: dict) -> list:
+    if geometry["type"] == "Polygon":
+        return [geometry["coordinates"]]
+    return geometry["coordinates"]
+
+
+def test_set_aside_list(docs):
+    doc = docs["set-aside.json"]
+    assert [i["id"] for i in doc["hosted"]] == ["continent"]
+    assert doc["hosted"][0]["gsd"] == 4e5
+    assert doc["hosted"][0]["area_km2"] > 10_000_000
+    assert doc["federated"] == []
+
+
+def test_footprints(docs):
+    index = docs["index.json"]
+    # drone by its footprint source; vantor by its points
+    assert index["hosted"]["footprints"] == {"exact": 1, "corners_only": 5}
+    assert index["federated"]["footprints"] == {"exact": 1, "corners_only": 4}
+
+
+def test_recently_added(docs):
+    federated = docs["index.json"]["federated"]
+    # vantor 3 days ago (5 km²), noaa 100 days ago (4 km²); Maxar has no date.
+    assert federated["recently_added"] == {
+        "7d": {"images": 1, "area_km2": 5.0},
+        "30d": {"images": 1, "area_km2": 5.0},
+        "90d": {"images": 1, "area_km2": 5.0},
+        "365d": {"images": 2, "area_km2": 9.0},
+    }
+    assert federated["items_without"] == {"added_date": 3}
+    # Hosted items were all added in 2024.
+    hosted = docs["index.json"]["hosted"]["recently_added"]
+    assert {w["images"] for w in hosted.values()} == {0}
 
 
 def test_monthly(docs, square_km2):
@@ -320,7 +424,17 @@ def test_empty_group_is_zeroed(conn):
         "invalid_dates": 0,
         "duplicates": 0,
         "set_aside": {"items": 0, "area_km2": 0.0},
+        "footprints": {"exact": 0, "corners_only": 0},
+        "recently_added": {
+            f"{d}d": {"images": 0, "area_km2": 0.0} for d in catalog_stats.WINDOWS
+        },
+        "items_without": {"added_date": 0},
+        "unique_area_km2": {
+            **dict.fromkeys(catalog_stats.GSD_CLASSES, 0.0),
+            "total": 0.0,
+        },
     }
+    assert docs["set-aside.json"]["federated"] == []
     assert catalog_stats.landing(docs)["catalog"]["total_items"] == 6
 
 
@@ -343,3 +457,5 @@ def test_write_stats_timestamps_are_whole_seconds(conn, tmp_path, monkeypatch):
         generated_at = json.loads(path.read_text())["generated_at"]
         assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", generated_at), path
         assert generated_at == "2026-11-30T10:15:02Z"
+    coverage = json.loads((tmp_path / "stats" / "coverage.geojson").read_text())
+    assert coverage["generated_at"] == "2026-11-30T10:15:02Z"

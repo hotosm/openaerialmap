@@ -89,10 +89,10 @@ Why two files rather than one:
 
 The same job also publishes the catalog statistics as static JSON
 (`stats.json` for the landing page, `stats/` for the statistics page,
-see `scripts/catalog_stats.py`). The hosted unique-area union and
-monthly series take ~30 s on the full hosted catalog (22k items). If the
-stats grow heavy (e.g. adding the federated union), split them into their
-own daily job.
+see `scripts/catalog_stats.py`). The unique-area unions, the coverage
+map and the hosted monthly series take ~35 s on the full catalog (22k
+hosted and 36k federated items). If the stats grow heavy, split them into
+their own daily job.
 
 ### Consequences
 

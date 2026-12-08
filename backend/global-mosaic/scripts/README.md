@@ -51,9 +51,11 @@ Stages run in ascending order of cost so a failure or timeout in a
 later stage never leaves a downstream service without a fresh input:
 
 1. `stats.json` (landing page) and `stats/*.json` (statistics page,
-   including `monthly.json`), plus `stats/history/<date>.json`, one
-   headline snapshot per day. The counting rules are in `catalog_stats.py`.
-   The hosted unique area and monthly series take ~30 s of a run.
+   including `monthly.json` and the `set-aside.json` list), the
+   `stats/coverage.geojson` coverage map, plus `stats/history/<date>.json`,
+   one headline snapshot per day. The counting rules are in
+   `catalog_stats.py`. The unique-area unions, coverage map and monthly
+   series take ~35 s of a run.
 2. `global-coverage.pmtiles` density grid (global-tms)
 3. `global-data.pmtiles` footprints (frontend browser)
 

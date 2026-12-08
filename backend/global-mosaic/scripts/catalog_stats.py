@@ -1,7 +1,7 @@
 """
 Catalog figures for the statistics and landing pages, from two pgSTAC queries:
-one for the counts and summed area, one for the hosted footprints behind the
-unique area and the monthly series.
+one for the counts and summed area, one for the footprints behind the unique
+area, the coverage map, the monthly series and the set-aside list.
 
 Counting rules (agreed in hotosm/openaerialmap#353):
 
@@ -15,16 +15,24 @@ Counting rules (agreed in hotosm/openaerialmap#353):
 - Items coarser than 5 m (hosted) / 50 m (federated) GSD, or larger than
   10,000 km² / 50,000 km², still count as images and entries but are set
   aside from area: a few hosted items have broken, continent-sized footprints.
+  ``set-aside.json`` lists them so they can be fixed.
 - Exact duplicates (same collection, geometry, capture time and title) add
   their area once.
-- Hosted only for now: unique area counts each place once, from the union of
-  the in-area footprints in equal-area EPSG:6933, per GSD class and overall
-  (classes overlap, so the overall figure is less than their sum). The landing
-  page's ``area_km2`` is the overall hosted unique area.
-- The monthly series (hosted) goes by ``properties.created``, the month an item
-  was added. Months before the stats existed are reconstructed from it, so
-  deleted items are missing; items without a ``created`` date are grouped as
-  unknown. A month's unique area is what it adds on top of all earlier months.
+- Unique area counts each place once, from the union of the in-area footprints
+  in equal-area EPSG:6933, per GSD class and overall (classes overlap, so the
+  overall figure is less than their sum). The landing page's ``area_km2`` is
+  the overall hosted unique area. ``coverage.geojson`` holds the same unions,
+  simplified to 50 m with ~1 m precision, one feature per group and GSD class.
+- An item's added date is ``created``, else ``published``, else
+  ``ingestion_datetime``; Maxar and NOAA items have none. Recently added counts
+  items added on or after the date 7/30/90/365 days ago.
+- The monthly series (hosted) goes by the month an item was added. Months
+  before the stats existed are reconstructed from it, so deleted items are
+  missing; items without an added date are grouped as unknown. A month's unique
+  area is what it adds on top of all earlier months.
+- A footprint is exact if ``oam:footprint_source`` says ``mask``, or, without
+  a source, if it has more than four corners per polygon. The rest only trace
+  the image's corners, so their area is an upper bound.
 - Capture dates outside 1990..tomorrow (UTC) are counted as invalid and left
   out of the by-year figures and the capture range.
 - Hosted only: pixels are width x height of the ``visual`` COG
@@ -56,6 +64,8 @@ BREAKDOWNS = {
     "license": ("licenses.json", "license"),
     "collection": ("collections.json", "collection"),
 }
+# Recently added windows, in days.
+WINDOWS = (7, 30, 90, 365)
 
 # Shared by QUERY and COVERAGE_QUERY, so both apply the same rules.
 CTES = """
@@ -91,16 +101,26 @@ typed AS (
                 THEN (visual -> 'proj:shape' ->> 0)::float8::bigint
                      * (visual -> 'proj:shape' ->> 1)::float8::bigint END AS pixels,
            CASE WHEN jsonb_typeof(visual -> 'file:size') = 'number'
-                THEN (visual ->> 'file:size')::float8::bigint END AS size_bytes
+                THEN (visual ->> 'file:size')::float8::bigint END AS size_bytes,
+           coalesce(p ->> 'created', p ->> 'published', p ->> 'ingestion_datetime')
+               AS added
     FROM items
 ),
 f AS (
     SELECT grp,
+           id,
            collection,
+           p ->> 'title' AS title,
            geometry,
            coalesce(p ->> 'catalog_id', id) AS scene,
-           CASE WHEN p ->> 'created' ~ '^\\d{4}-\\d{2}'
-                THEN left(p ->> 'created', 7) END AS added_month,
+           -- Compared as text, so a malformed date can't fail the query.
+           CASE WHEN added ~ '^\\d{4}-\\d{2}-\\d{2}' THEN left(added, 10) END AS added_day,
+           CASE WHEN added ~ '^\\d{4}-\\d{2}' THEN left(added, 7) END AS added_month,
+           CASE p ->> 'oam:footprint_source'
+                WHEN 'mask' THEN true
+                WHEN 'bbox' THEN false
+                ELSE ST_NPoints(geometry) > 5 * ST_NumGeometries(geometry)
+           END AS exact_footprint,
            coalesce(
                lower(p ->> 'oam:platform_type'),
                CASE collection WHEN 'noaa-emergency-response' THEN 'aircraft'
@@ -158,7 +178,20 @@ SELECT CASE WHEN GROUPING(platform) = 0 THEN 'platform'
        coalesce(sum(pixels) FILTER (WHERE NOT duplicate), 0) AS pixels,
        coalesce(sum(size_bytes), 0) AS size_bytes,
        count(*) FILTER (WHERE pixels IS NULL) AS without_pixels,
-       count(*) FILTER (WHERE size_bytes IS NULL) AS without_size
+       count(*) FILTER (WHERE size_bytes IS NULL) AS without_size,
+       count(*) FILTER (WHERE added_day IS NULL) AS without_added_date,
+       count(*) FILTER (WHERE exact_footprint) AS exact_footprints,
+       count(*) FILTER (WHERE NOT exact_footprint) AS corner_footprints,
+"""
+    + ",\n".join(
+        """       count(DISTINCT scene) FILTER (WHERE added_day >= {since}) AS added_{d}d,
+       coalesce(sum(area_m2) FILTER (WHERE in_area AND added_day >= {since}), 0)
+           AS added_{d}d_area""".format(
+            d=d, since=f"to_char(now() - interval '{d} days', 'YYYY-MM-DD')"
+        )
+        for d in WINDOWS
+    )
+    + """
 FROM counted
 GROUP BY GROUPING SETS (
     (grp), (grp, platform), (grp, year_captured), (grp, license), (grp, collection)
@@ -166,25 +199,38 @@ GROUP BY GROUPING SETS (
 """
 )
 
-# One row per hosted item; the footprint only where it counts towards area.
+# One row per item; the footprint only where it counts towards area.
 COVERAGE_QUERY = (
     CTES
     + """
-SELECT added_month,
+SELECT grp,
+       id,
+       collection,
+       title,
+       gsd,
+       set_aside,
+       in_area,
+       added_month,
        scene,
        CASE WHEN gsd < 0.1 THEN 'under_10cm'
             WHEN gsd < 0.5 THEN '10_50cm'
             WHEN gsd >= 0.5 THEN 'over_50cm'
             ELSE 'unknown' END AS gsd_class,
-       CASE WHEN in_area THEN area_m2 ELSE 0 END AS area_m2,
+       area_m2,
        CASE WHEN NOT duplicate THEN pixels ELSE 0 END AS pixels,
        size_bytes,
        CASE WHEN in_area
-            THEN ST_AsBinary(ST_Transform(ST_MakeValid(geometry), 6933)) END AS geom
+            THEN ST_AsBinary(ST_Transform(
+                ST_CollectionExtract(ST_MakeValid(geometry), 3), 6933
+            )) END AS geom
 FROM counted
-WHERE grp = 'hosted'
 """
 )
+
+# The coverage shapes back in WGS84, for coverage.geojson.
+TO_GEOJSON = """
+SELECT ST_AsGeoJSON(ST_Transform(ST_SetSRID(ST_GeomFromWKB(%s), 6933), 4326), 5)::json
+"""
 
 
 # A group with no items, as a query row: index.json lists every group in GROUPS.
@@ -202,6 +248,11 @@ EMPTY_ROW = {
     "size_bytes": 0,
     "without_pixels": 0,
     "without_size": 0,
+    "without_added_date": 0,
+    "exact_footprints": 0,
+    "corner_footprints": 0,
+    **{f"added_{d}d": 0 for d in WINDOWS},
+    **{f"added_{d}d_area": 0 for d in WINDOWS},
 }
 
 
@@ -232,15 +283,25 @@ def _group_totals(grp: str, row: dict) -> dict:
             "items": row["set_aside"],
             "area_km2": _km2(row["set_aside_area"]),
         },
+        "footprints": {
+            "exact": row["exact_footprints"],
+            "corners_only": row["corner_footprints"],
+        },
+        "recently_added": {
+            f"{d}d": {
+                "images": row[f"added_{d}d"],
+                "area_km2": _km2(row[f"added_{d}d_area"]),
+            }
+            for d in WINDOWS
+        },
+        "items_without": {"added_date": row["without_added_date"]},
     }
     if grp == "hosted":  # federated files are the provider's, not ours
-        totals |= {
-            "pixels": int(row["pixels"]),
-            "size_gb": round(float(row["size_bytes"]) / 1e9, 2),
-            "items_without": {
-                "pixels": row["without_pixels"],
-                "size": row["without_size"],
-            },
+        totals["pixels"] = int(row["pixels"])
+        totals["size_gb"] = round(float(row["size_bytes"]) / 1e9, 2)
+        totals["items_without"] |= {
+            "pixels": row["without_pixels"],
+            "size": row["without_size"],
         }
     return totals
 
@@ -292,20 +353,24 @@ def landing(docs: dict[str, dict]) -> dict:
     }
 
 
-def coverage(rows: list[dict], generated_at: datetime) -> tuple[dict, dict]:
-    """Hosted unique area by GSD class, and the monthly.json document."""
-    for row in rows:
-        row["geom"] = shapely.from_wkb(row["geom"]) if row["geom"] else None
+def coverage(rows: list[dict]) -> tuple[dict, dict]:
+    """Per group, the union of the in-area footprints by GSD class (EPSG:6933),
+    and the unique area in km² by class and overall."""
+    shapes, unique = {}, {}
+    for grp in GROUPS:
+        shapes[grp] = {
+            c: shapely.union_all(
+                [r["geom"] for r in rows if (r["grp"], r["gsd_class"]) == (grp, c)]
+            )
+            for c in GSD_CLASSES
+        }
+        unique[grp] = {c: _km2(g.area) for c, g in shapes[grp].items()}
+        unique[grp]["total"] = _km2(shapely.union_all(list(shapes[grp].values())).area)
+    return shapes, unique
 
-    classes = {
-        c: shapely.union_all(
-            [r["geom"] for r in rows if r["gsd_class"] == c and r["geom"]]
-        )
-        for c in GSD_CLASSES
-    }
-    unique = {c: _km2(g.area) for c, g in classes.items()}
-    unique["total"] = _km2(shapely.union_all(list(classes.values())).area)
 
+def monthly(rows: list[dict], generated_at: datetime) -> dict:
+    """The monthly.json document, from the hosted rows."""
     # Periods in the order the ground was added; unknown months go last.
     months = sorted({r["added_month"] for r in rows if r["added_month"]})
     periods = [*months, None]
@@ -331,22 +396,67 @@ def coverage(rows: list[dict], generated_at: datetime) -> tuple[dict, dict]:
         figures[month] = {
             "images": len({r["scene"] for r in period}),
             "entries": len(period),
-            "area_km2": _km2(sum(r["area_m2"] for r in period)),
+            "area_km2": _km2(sum(r["area_m2"] for r in period if r["in_area"])),
             "unique_area_km2": _km2(added.area - added.intersection(earlier).area),
             "pixels": sum(r["pixels"] or 0 for r in period),
             "size_gb": round(sum(r["size_bytes"] or 0 for r in period) / 1e9, 2),
         }
 
-    monthly = {
+    return {
         "generated_at": generated_at,
         "hosted": [{"month": m, **figures[m]} for m in months],
         "hosted_unknown_month": figures[None],
     }
-    return unique, monthly
+
+
+def set_aside(rows: list[dict], generated_at: datetime) -> dict:
+    """The set-aside.json document: the items left out of area, largest first."""
+    doc = {"generated_at": generated_at, **{grp: [] for grp in GROUPS}}
+    for r in sorted(rows, key=lambda r: -r["area_m2"]):
+        if r["set_aside"]:
+            doc[r["grp"]].append(
+                {
+                    "id": r["id"],
+                    "collection": r["collection"],
+                    "title": r["title"],
+                    "gsd": r["gsd"],
+                    "area_km2": _km2(r["area_m2"]),
+                }
+            )
+    return doc
+
+
+def coverage_geojson(
+    conn: Connection, shapes: dict, unique: dict, generated_at: datetime
+) -> dict:
+    """The coverage.geojson document: one feature per group and GSD class."""
+    features = []
+    for grp, classes in shapes.items():
+        for gsd_class, shape in classes.items():
+            if shape.is_empty:
+                continue
+            simple = shapely.simplify(shape, 50, preserve_topology=True)
+            (geometry,) = conn.execute(TO_GEOJSON, [shapely.to_wkb(simple)]).fetchone()
+            features.append(
+                {
+                    "type": "Feature",
+                    "properties": {
+                        "group": grp,
+                        "gsd_class": gsd_class,
+                        "unique_area_km2": unique[grp][gsd_class],
+                    },
+                    "geometry": geometry,
+                }
+            )
+    return {
+        "type": "FeatureCollection",
+        "generated_at": generated_at,
+        "features": features,
+    }
 
 
 def compute(conn: Connection, generated_at: datetime) -> dict[str, dict]:
-    # UTC, so capture years don't depend on the server's time zone.
+    # UTC, so capture years and added dates don't depend on the server's time zone.
     conn.execute("SET TimeZone = 'UTC'")
     ungrouped = conn.execute(
         "SELECT id FROM pgstac.collections WHERE NOT id = ANY(%s) ORDER BY id",
@@ -363,12 +473,21 @@ def compute(conn: Connection, generated_at: datetime) -> dict[str, dict]:
         docs = documents(rows, generated_at)
 
         started = time.monotonic()
-        coverage_rows = cur.execute(COVERAGE_QUERY, params).fetchall()
-    unique, docs["monthly.json"] = coverage(coverage_rows, generated_at)
-    docs["index.json"]["hosted"]["unique_area_km2"] = unique
+        items = cur.execute(COVERAGE_QUERY, params).fetchall()
+    for r in items:
+        r["geom"] = shapely.from_wkb(r["geom"]) if r["geom"] else None
+
+    shapes, unique = coverage(items)
+    for grp in GROUPS:
+        docs["index.json"][grp]["unique_area_km2"] = unique[grp]
+    docs["coverage.geojson"] = coverage_geojson(conn, shapes, unique, generated_at)
+    docs["monthly.json"] = monthly(
+        [r for r in items if r["grp"] == "hosted"], generated_at
+    )
+    docs["set-aside.json"] = set_aside(items, generated_at)
     log.info(
-        "Unique area and monthly series: %.1fs for %d hosted items",
+        "Unique area, coverage, monthly series: %.1fs for %d items",
         time.monotonic() - started,
-        len(coverage_rows),
+        len(items),
     )
     return docs

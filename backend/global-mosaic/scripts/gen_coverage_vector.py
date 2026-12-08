@@ -740,8 +740,11 @@ def write_stats() -> dict[str, list[tuple[str, str]]]:
     uploads: dict[str, list[tuple[str, str]]] = {}
     for path, prefix, doc in files:
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(doc, indent=2, default=_iso) + "\n")
-        uploads.setdefault(prefix, []).append((str(path), "application/json"))
+        # Indenting would put every coordinate on its own line.
+        geo = path.suffix == ".geojson"
+        path.write_text(json.dumps(doc, indent=None if geo else 2, default=_iso) + "\n")
+        content_type = "application/geo+json" if geo else "application/json"
+        uploads.setdefault(prefix, []).append((str(path), content_type))
     log.info(f"Stats written: {landing}")
     return uploads
 
