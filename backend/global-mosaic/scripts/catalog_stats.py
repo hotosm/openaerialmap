@@ -311,7 +311,7 @@ def coverage(rows: list[dict], generated_at: datetime) -> tuple[dict, dict]:
     unique = {c: _km2(g.area) for c, g in classes.items()}
     unique["total"] = _km2(shapely.union_all(list(classes.values())).area)
 
-    # Periods in the order the ground was added; unknown months go last.
+    # Months in the order imagery was added; items with no added date go last.
     months = sorted({r["added_month"] for r in rows if r["added_month"]})
     periods = [*months, None]
     rank = {month: i for i, month in enumerate(periods)}
