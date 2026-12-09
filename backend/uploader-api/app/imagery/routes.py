@@ -167,6 +167,29 @@ async def _organisations(
         ) from None
 
 
+async def _catalogue_item(item_id: str) -> dict[str, Any] | None:
+    """Read an Item from pgstac, refusing with a 503 when it does not answer."""
+    try:
+        return await pgstac.get_item(item_id)
+    except psycopg.Error:
+        log.warning("Could not read %s from pgstac", item_id, exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="The catalogue is not answering. Try again in a moment.",
+        ) from None
+
+
+def _listed_for(
+    item: dict[str, Any], user_sub: str, orgs: list[organisations.Organisation]
+) -> bool:
+    """Whether Manage lists the Item for the caller, as its query does."""
+    props = item.get("properties", {})
+    owner = props.get(OWNER_FIELD)
+    if owner is None:
+        return props.get("oam:uploader_id") == user_sub
+    return owner in {user_sub, *(org.owner_id for org in orgs)}
+
+
 async def _editable_item(
     item_id: str, auth_user: object, request: Request
 ) -> tuple[dict[str, Any], list[organisations.Organisation]]:
@@ -175,14 +198,7 @@ async def _editable_item(
     The caller must own the Item, or manage the organisation that does.
     """
     orgs = await _organisations(auth_user, request)
-    try:
-        item = await pgstac.get_item(item_id)
-    except psycopg.Error:
-        log.warning("Could not read %s from pgstac", item_id, exc_info=True)
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="The catalogue is not answering. Try again in a moment.",
-        ) from None
+    item = await _catalogue_item(item_id)
     if item is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=_NOT_FOUND)
     current = item.get("properties", {}).get(OWNER_FIELD)
@@ -365,7 +381,7 @@ def _item_row(
     item: dict[str, Any],
     user_sub: str,
     orgs: list[organisations.Organisation],
-    filenames: dict[str, str],
+    filenames: dict[str, str | None],
 ) -> dict[str, Any]:
     """Describe published imagery for the list, and whether the caller may edit it."""
     props = item.get("properties", {})
@@ -378,6 +394,8 @@ def _item_row(
         "thumbnail": summary["thumbnail"],
         "captured": dict(summary["facts"]).get("Captured"),
         "filename": filenames.get(item["id"]),
+        # Ingested Items never went through an upload, so have no steps to show.
+        "has_upload": item["id"] in filenames,
         "pending": False,
         "when": _date(props.get("created")),
         # The caller's own imagery needs no name, nor does imagery nobody owns.
@@ -621,16 +639,46 @@ async def transfer_dialog(
     return await _answer(request, auth_user, db, dialog)
 
 
-async def _own_upload(
+async def _visible_upload(
     db: AsyncConnection, upload_id: str, user_sub: str
 ) -> DbUpload | None:
-    """Fetch the caller's upload, or None for an id that is not one of theirs."""
+    """Fetch the caller's upload or a published one, or None for any other id."""
     try:
         upload_id = str(uuid.UUID(upload_id))
     except ValueError:
         # The column is a uuid, so anything else would fail the query.
         return None
-    return await DbUpload.get_owned(db, upload_id, user_sub)
+    return await DbUpload.get_visible(db, upload_id, user_sub)
+
+
+async def _published_dialog(
+    upload: DbUpload, auth_user: object, request: Request
+) -> _Dialog:
+    """Show a published upload to whoever Manage lists its Item for, as titled now."""
+    user_sub = get_user_sub(auth_user)
+    mine = upload.user_sub == user_sub
+    try:
+        orgs = await _organisations(auth_user, request)
+        item = await _catalogue_item(upload.id)
+    except HTTPException as err:
+        if not mine:
+            return _Dialog(
+                _UPLOAD_DIALOG, _dialog_problem(str(err.detail)), err.status_code
+            )
+        # Its uploader still sees how it went, as it was uploaded.
+        return _Dialog(_UPLOAD_DIALOG, _upload_context(upload))
+    if item is None:
+        # Taken out of the catalogue since; only its uploader has a reason to look.
+        if not mine:
+            return _Dialog(
+                _UPLOAD_DIALOG, _dialog_problem(_NO_UPLOAD), status.HTTP_404_NOT_FOUND
+            )
+        return _Dialog(_UPLOAD_DIALOG, _upload_context(upload))
+    if not mine and not _listed_for(item, user_sub, orgs):
+        return _Dialog(
+            _UPLOAD_DIALOG, _dialog_problem(_NO_UPLOAD), status.HTTP_404_NOT_FOUND
+        )
+    return _Dialog(_UPLOAD_DIALOG, _upload_context(upload, _summary(item)["title"]))
 
 
 def _moment(when: datetime | None) -> str | None:
@@ -641,13 +689,15 @@ def _moment(when: datetime | None) -> str | None:
     return f"{_date_label(when)}, {when:%H:%M} UTC"
 
 
-def _upload_context(upload: DbUpload) -> dict[str, Any]:
+def _upload_context(upload: DbUpload, title: str | None = None) -> dict[str, Any]:
     """Build what the upload dialog shows: the row, how far it got, and when."""
+    row = _upload_row(upload)
+    if title:
+        row["title"] = title
     ended = upload.status in TERMINAL_STATUSES
     return {
-        "upload": _upload_row(upload),
+        "upload": row,
         "steps": listing.upload_steps(upload.status),
-        "succeeded": upload.status == UploadStatus.SUCCEEDED,
         "started": _moment(upload.created_at),
         # Nothing writes to an upload once it ends, so its last write is the end.
         # While it runs, parts arriving move it too, so it says nothing then.
@@ -663,14 +713,19 @@ def _upload_context(upload: DbUpload) -> dict[str, Any]:
 async def upload_dialog(
     upload_id: str, auth_user: object | None, db: AsyncConnection, request: Request
 ) -> Response:
-    """Open the dialog that follows one of the caller's unpublished uploads."""
+    """Open the dialog that follows an upload.
+
+    The caller's own, or a published one whose Item Manage lists for them.
+    """
     if auth_user is None:
         return _signed_out(request)
-    upload = await _own_upload(db, upload_id, get_user_sub(auth_user))
+    upload = await _visible_upload(db, upload_id, get_user_sub(auth_user))
     if upload is None:
         dialog = _Dialog(
             _UPLOAD_DIALOG, _dialog_problem(_NO_UPLOAD), status.HTTP_404_NOT_FOUND
         )
+    elif upload.status == UploadStatus.SUCCEEDED:
+        dialog = await _published_dialog(upload, auth_user, request)
     else:
         dialog = _Dialog(_UPLOAD_DIALOG, _upload_context(upload))
     return await _answer(request, auth_user, db, dialog)

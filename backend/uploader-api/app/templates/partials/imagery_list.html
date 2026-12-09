@@ -60,10 +60,11 @@
         </td>
         <td role="cell" data-label="File">{{ row.filename or "-" }}</td>
         <td role="cell" data-label="Status">
-          {% if row.published %}
+          {% if row.published and not row.has_upload %}
           <wa-tag variant="success" size="s">Published</wa-tag>
           {% else %}
-          <!-- How far it got, or what went wrong, opens over the list. -->
+          <!-- How far it got, what went wrong, or when it was published, opens
+               over the list. Ingested imagery never went through an upload. -->
           <button
             type="button"
             class="oam-status-button"
@@ -72,9 +73,13 @@
             hx-swap="innerHTML"
             aria-label="Show the progress of {{ row.title }}"
           >
+            {% if row.published %}
+            <wa-tag variant="success" size="s">Published</wa-tag>
+            {% else %}
             <wa-tag variant="{{ 'danger' if row.failed else 'neutral' }}" size="s"
               >{{ row.status }}</wa-tag
             >
+            {% endif %}
           </button>
           {% endif %} {% if row.when %}
           <p class="oam-muted">{{ row.when }}</p>

@@ -34,9 +34,10 @@
       {% endif %} {% if finished %}
       <dt>Finished</dt>
       <dd>{{ finished }}</dd>
-      {% endif %}
+      {% endif %} {% if upload.filename %}
       <dt>File</dt>
       <dd>{{ upload.filename }}</dd>
+      {% endif %}
     </dl>
     {% if steps %}
     <ol class="oam-steps">
@@ -56,16 +57,6 @@
     <p>{{ upload.message }}</p>
     {% endif %} {% if upload.warning %}
     <p><wa-tag variant="warning" size="s">Warning</wa-tag> {{ upload.warning }}</p>
-    {% endif %} {% if succeeded %}
-    <div class="oam-actions">
-      <wa-button
-        variant="brand"
-        hx-get="/imagery/{{ upload.id }}"
-        hx-target="#imagery-dialog"
-        hx-swap="innerHTML"
-        >Edit imagery</wa-button
-      >
-    </div>
     {% endif %}
   </div>
   {% endif %}
