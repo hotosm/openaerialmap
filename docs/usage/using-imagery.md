@@ -110,3 +110,45 @@ map.addSource("oam-image", {
 
 map.addLayer({ id: "oam-image", type: "raster", source: "oam-image" });
 ```
+
+## Opening downloads in QGIS
+
+The image card in browse offers three files per image. Which one to use
+in QGIS depends on what you need:
+
+- **Download GeoTIFF** (`.tif`): the item's `visual` asset, a Cloud
+  Optimized GeoTIFF in the imagery's own CRS.
+- **PMTiles** (`.pmtiles`): tiles for the item in a single archive, read
+  by web clients over HTTP range requests.
+- **MBTiles** (`.mbtiles`): the same tiles in an SQLite-based archive
+  that desktop GIS reads natively.
+
+PMTiles and MBTiles are generated on demand, so the first click can
+take a minute for large images. Click the button again to check status.
+
+### GeoTIFF
+
+Drag the file onto the map canvas, or use
+**Layer > Add Layer > Add Raster Layer**. QGIS reads the CRS stored in
+the file, often UTM for drone orthophotos, and reprojects it to the
+project CRS on the fly.
+
+### MBTiles
+
+Drag the file onto the map canvas, or add it with
+**Layer > Add Layer > Add Raster Layer**. The tiles are Web Mercator
+(EPSG:3857); QGIS reprojects them if your project uses another CRS.
+
+### PMTiles
+
+PMTiles is meant for static hosting and browser clients rather than
+desktop GIS. Many QGIS builds ship an older GDAL that cannot read raster
+PMTiles yet, so use the MBTiles download instead. It contains the same
+tiles.
+
+### TMS instead of a download
+
+If you want the imagery as a basemap layer rather than a file, add the
+[global mosaic TMS](#global-mosaic-tms) connection: in the Browser
+panel, right-click **XYZ Tiles > New Connection**, then use the URL
+above.
