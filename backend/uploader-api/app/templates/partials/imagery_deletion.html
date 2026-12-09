@@ -1,0 +1,62 @@
+<section id="imagery-deletion">
+  {% if expires_label %} {% if removing %}
+  <wa-callout variant="warning">
+    <span>This imagery is being removed for good.</span>
+  </wa-callout>
+  {% else %}
+  <wa-callout variant="warning">
+    <span
+      >{% if deletion_notice == "deleted" %}Deleted. {% endif %}<strong>{{ title }}</strong> leaves
+      the map when the global mosaic next rebuilds and is removed for good on
+      <strong>{{ expires_label }}</strong>. Until then, links that mapping projects use keep
+      working.</span
+    >
+  </wa-callout>
+  <p class="oam-muted">
+    You cannot undo this. If it was a mistake, {% if support_url %}<a
+      href="{{ support_url }}"
+      target="_blank"
+      rel="noreferrer"
+      >contact the OAM team</a
+    >{% else %}contact the OAM team{% endif %} before {{ expires_label }}.
+  </p>
+  {% endif %}
+  <div class="oam-actions">
+    <wa-button appearance="outlined" data-dialog="close">Close</wa-button>
+  </div>
+  {% else %}
+  <p><strong>{{ title }}</strong> leaves the map when the global mosaic next rebuilds.</p>
+  <ul class="oam-consequences">
+    <li>Until {{ removal_label }}, links that mapping projects use keep working.</li>
+    <li>On {{ removal_label }} its files are deleted and those links stop working.</li>
+    <li>
+      You cannot undo this. If you delete it by mistake, {% if support_url %}<a
+        href="{{ support_url }}"
+        target="_blank"
+        rel="noreferrer"
+        >contact the OAM team</a
+      >{% else %}contact the OAM team{% endif %} before {{ removal_label }}.
+    </li>
+  </ul>
+  <form
+    class="oam-form"
+    hx-post="/imagery/{{ item_id | urlencode }}/delete"
+    hx-target="#imagery-deletion-result"
+    hx-swap="innerHTML"
+    hx-disabled-elt="find wa-button[type='submit']"
+    hx-disinherit="hx-disabled-elt"
+  >
+    <div id="imagery-deletion-result"></div>
+    <div class="oam-actions">
+      <wa-button
+        appearance="outlined"
+        hx-get="/imagery/{{ item_id | urlencode }}"
+        hx-target="#imagery-dialog"
+        hx-swap="innerHTML"
+        >Cancel</wa-button
+      >
+      <wa-button type="submit" variant="danger">Delete imagery</wa-button>
+    </div>
+  </form>
+  {% endif %}
+</section>

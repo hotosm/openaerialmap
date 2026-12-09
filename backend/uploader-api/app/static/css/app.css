@@ -496,6 +496,17 @@ hotosm-auth {
   margin-right: auto;
 }
 
+/* What a delete leads to, one consequence a line. */
+.oam-consequences {
+  margin: 0 0 1.5rem;
+  padding-left: 1.25rem;
+  line-height: 1.5;
+}
+
+.oam-consequences li + li {
+  margin-top: 0.5rem;
+}
+
 /* Manage dialogs: wide enough for the details form, never wider than the screen. */
 .oam-dialog {
   --width: 34rem;

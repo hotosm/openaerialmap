@@ -118,6 +118,8 @@ async def _get_item(conn: psycopg.AsyncConnection, item_id: str) -> dict | None:
 # it: only HOT accounts get an owner, and older Items carry only the uploader.
 _OWNED = """
     collection = %(collection)s
+    -- Deleted imagery is left out: its owners can no longer act on it (ADR 0012).
+    AND NOT (content->'properties' ? 'expires')
     AND (
         content->'properties'->>'oam:owner_id' = ANY(%(owners)s)
         OR (
