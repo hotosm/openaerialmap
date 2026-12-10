@@ -400,7 +400,7 @@ async def test_a_save_based_on_stale_values_is_refused(
 
     assert resp.status_code == status.HTTP_409_CONFLICT
     assert resp.context["details"]["title"] == "Their title"
-    assert "make your change again" in resp.context["conflict"]
+    assert "Make your change again" in resp.context["conflict"]
     assert props["title"] == "Their title"
     assert await _history(db) == []
 
