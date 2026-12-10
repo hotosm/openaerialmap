@@ -293,11 +293,21 @@ export default function ImageCard({ feature, onSelect, isSelected }: Props) {
           <span className="truncate max-w-[130px]" title={p.provider}>
             {p.provider}
           </span>
-          <span
-            className="ml-auto shrink-0 px-2 py-0.5 rounded-full border border-gray-200 bg-gray-50 text-[10px] font-medium tracking-wide text-gray-600 uppercase"
-            title={`STAC source: ${p.collection}`}
-          >
-            {collectionLabel(p.collection)}
+          <span className="ml-auto flex items-center gap-1 shrink-0">
+            {p.ownerName && (
+              <span
+                className="px-2 py-0.5 rounded-full border border-amber-200 bg-amber-50 text-[10px] font-medium text-amber-800"
+                title="Owner"
+              >
+                {p.ownerName}
+              </span>
+            )}
+            <span
+              className="px-2 py-0.5 rounded-full border border-gray-200 bg-gray-50 text-[10px] font-medium tracking-wide text-gray-600 uppercase"
+              title={`STAC source: ${p.collection}`}
+            >
+              {collectionLabel(p.collection)}
+            </span>
           </span>
         </div>
 

@@ -1,0 +1,21 @@
+{% extends "layout.html" %} {% block title %}Manage imagery - {{ app_name }}{% endblock %} {% block
+content %}
+<section class="oam-card">
+  {% with active_tab = "manage" %}{% include "partials/contribute_tabs.html" %}{% endwith %}
+  <h1 class="oam-visually-hidden">Manage imagery</h1>
+  {% if show_failed %}
+  <nav aria-label="Breadcrumb">
+    <a href="/imagery"><span aria-hidden="true">←</span> All imagery</a>
+  </nav>
+  <h2>Unfinished uploads</h2>
+  {% else %}
+  <p class="oam-muted">
+    A published image is viewable straight away. The map and browser show it after the
+    global mosaic next rebuilds, which it does every 15 minutes.
+  </p>
+  {% endif %}
+  {% include "partials/imagery_list.html" %}
+</section>
+<!-- Dialogs open here, outside the list, so its polling leaves them alone. -->
+<div id="imagery-dialog">{% if dialog_template %}{% include dialog_template %}{% endif %}</div>
+{% endblock %}

@@ -61,7 +61,7 @@ docker compose up --build
 
 # Push a real multipart upload through it (no browser, so no S3 CORS needed):
 python scripts/test-upload.py path/to/image.tif
-# then check http://localhost:8090/  under "Your uploads"
+# then check http://localhost:8090/imagery
 ```
 
 With `ARGO_ENABLED=false` (the compose default), uploads land in S3 and get
@@ -172,7 +172,7 @@ Select "Upload anonymously" in the form, or send `anonymous: true` to
 `POST /api/v1/s3/createmultipart` or `POST /api/v1/uploads`. The upload is stored
 under the shared `custom|anonymous` account, uses an
 `anonymous/<upload-id>/…` object key, omits `contact`, and does not appear in
-"Your uploads". The uploader cannot manage it later.
+the Manage tab. The uploader cannot manage it later.
 
 The page keeps the ids of the 20 most recent anonymous uploads in this browser
 and shows their status after reloads or login expiry. Multipart tracking starts
@@ -189,6 +189,59 @@ source, so this makes the published upload account-anonymous rather than hiding
 the submission itself.
 
 Anonymous uploads share the `MAX_ACTIVE_UPLOADS_PER_USER` limit as a pool.
+
+## Publishing for an organisation
+
+Send `owner: "hotosm-org|<id>"` to `POST /api/v1/s3/createmultipart` or
+`POST /api/v1/uploads`, where `<id>` is a HOT Login organisation the caller
+belongs to. The uploader forwards the session to Login's `GET /api/groups` and
+refuses a non-member or a pending organisation (403), and an anonymous upload
+that names one (400). If Login cannot be reached the request fails with 503
+rather than publishing for the wrong owner. Answers are cached for 60 s per
+account.
+
+The upload stays the caller's (`uploads.user_sub`, the Manage tab); only the
+published `oam:owner_id` names the organisation, while `oam:uploader_id` still
+names the account. `LOGIN_API_URL` (Login's API origin, e.g.
+`https://login.hotosm.org`) turns the feature on; unset, every upload is owned
+by the uploading account.
+
+## Transferring imagery
+
+Imagery is managed from the list at `/imagery`; My imagery in Browse links
+to it, and `/imagery/{item_id}` opens it with one image's edit dialog. It
+shows the last 3 uploads that failed or were abandoned; `/imagery?show=failed`
+lists them all. The
+transfer form posts to `/imagery/{item_id}/owner` through HTMX and moves the
+imagery to the caller (`hotosm|<sub>`) or to an organisation they belong to
+(`hotosm-org|<id>`). The caller must own the
+Item, or be an owner or manager of the organisation that does; members can
+only view it. The change is written straight into pgstac and recorded in
+`imagery_changes` with who made it. A post without the `HX-Request` header
+is refused, so another site cannot submit the form for a signed-in user.
+
+## Editing imagery
+
+The edit dialog at `/imagery/{item_id}` corrects published metadata: title,
+provider, contact, platform, sensor and licence, with the same limits as the
+upload form. It posts to `/imagery/{item_id}/details` through HTMX, with the
+values the page showed in hidden `seen_*` fields.
+Only fields that differ from them change, so a legacy value nobody touched
+is not rewritten. The licence can only change to one of the three the form
+offers that allows at least as much: CC BY-NC or CC BY-SA can open up to CC
+BY, never the other way, since people already rely on the current terms
+(discussion #332). An Item without a licence can get any of the three; one
+under a licence outside the CC BY family, such as CC0 or ODbL, keeps it, and
+the page shows it without a choice. Each changed field gets its own
+`imagery_changes` row, and the same people who can transfer imagery can
+edit it. The Item's `metadata.json` asset is not rewritten; it stays the
+record of the Item at ingest, as it does after a transfer.
+
+A changed field that no longer holds the value the page showed answers 409,
+so an edit made since is not overwritten. The `imagery_changes` rows are
+inserted before the write, so a refused write leaves no rows and a failed
+insert leaves the Item as it was. As with transfers, a post without the
+`HX-Request` header is refused.
 
 ## Integrating an external system
 
