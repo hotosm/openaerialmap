@@ -76,6 +76,8 @@ type TilepackState =
 export default function ImageCard({ feature, onSelect, isSelected }: Props) {
   const [isExpanded, setIsExpanded] = useState(isSelected);
   const [copyFeedback, setCopyFeedback] = useState<string | null>(null);
+  // Global state so we don't lose the tilepack generation status on collapse
+  const [advancedOpen, setAdvancedOpen] = useState(false);
   const [pmtilesState, setPmtilesState] = useState<TilepackState>({
     kind: "idle",
   });
@@ -379,22 +381,34 @@ export default function ImageCard({ feature, onSelect, isSelected }: Props) {
               <wa-button size="s" appearance="outlined" class="flex-1" onClick={handleOpenId}>
                 Open iD
               </wa-button>
-              <wa-button size="s" appearance="outlined" class="flex-1" onClick={handleOpenJosm}>
-                Open JOSM
-              </wa-button>
             </div>
-            <div className="flex gap-2 mt-2">
-              <TilepackButton
-                format="pmtiles"
-                state={pmtilesState}
-                onGenerate={() => runTilepack("pmtiles")}
-              />
-              <TilepackButton
-                format="mbtiles"
-                state={mbtilesState}
-                onGenerate={() => runTilepack("mbtiles")}
-              />
-            </div>
+            <details
+              className="mt-2"
+              open={advancedOpen}
+              onToggle={(e) => setAdvancedOpen(e.currentTarget.open)}
+            >
+              <summary
+                className="cursor-pointer select-none text-[11px] font-semibold text-gray-500 hover:text-cyan-600"
+                onClick={stop}
+              >
+                Advanced
+              </summary>
+              <div className="flex flex-wrap gap-2 mt-2">
+                <wa-button size="s" appearance="outlined" class="flex-1" onClick={handleOpenJosm}>
+                  Open JOSM
+                </wa-button>
+                <TilepackButton
+                  format="pmtiles"
+                  state={pmtilesState}
+                  onGenerate={() => runTilepack("pmtiles")}
+                />
+                <TilepackButton
+                  format="mbtiles"
+                  state={mbtilesState}
+                  onGenerate={() => runTilepack("mbtiles")}
+                />
+              </div>
+            </details>
             {(pmtilesState.kind === "pending" || mbtilesState.kind === "pending") && (
               <p className="text-[11px] leading-snug text-gray-500">
                 This can take a few minutes for large images. Click the button again to check
