@@ -128,7 +128,8 @@ https://global.imagery.hotosm.org/{z}/{x}/{y}.png
 It works as a basemap for most projects, there is no file to manage,
 and it always shows the latest imagery in OAM.
 
-Download a single image when you actually need the pixels.
+Download a single image only when you need the file itself: for
+offline use, raster editing, or republishing.
 
 Which file to pick:
 
@@ -146,23 +147,3 @@ Which file to pick:
 
 PMTiles and MBTiles are generated on demand, so the first click can
 take a minute for large images. Click the button again to check status.
-
-### GeoTIFF
-
-Drag the file onto the map canvas, or use
-**Layer > Add Layer > Add Raster Layer**. QGIS reads the CRS stored in
-the file, often UTM for drone orthophotos, and reprojects it to the
-project CRS on the fly.
-
-### MBTiles
-
-Drag the file onto the map canvas, or add it with
-**Layer > Add Layer > Add Raster Layer**. The tiles are Web Mercator
-(EPSG:3857); QGIS reprojects them if your project uses another CRS.
-
-### PMTiles
-
-PMTiles is meant for static hosting and browser clients rather than
-desktop GIS. Many QGIS builds ship an older GDAL that cannot read raster
-PMTiles yet, so use the MBTiles download instead. It contains the same
-tiles.
