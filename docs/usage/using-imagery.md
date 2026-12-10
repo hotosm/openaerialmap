@@ -1,7 +1,11 @@
 # Using OAM Imagery
 
-Three ways to pull OAM imagery into another application, depending on
-what you need.
+Most integrations only need a map endpoint, and the
+[global mosaic TMS](#global-mosaic-tms) fits nearly all of them: one
+XYZ URL that works as a basemap in QGIS, JOSM, iD and web maps, and
+always shows the current catalogue. Download a single image only when
+you need it offline, as editable pixels, or to republish elsewhere;
+[Opening imagery in QGIS](#opening-imagery-in-qgis) covers those cases.
 
 All endpoints below send `Access-Control-Allow-Origin: *`, including on
 redirects, so they work from browser JavaScript.
@@ -110,3 +114,36 @@ map.addSource("oam-image", {
 
 map.addLayer({ id: "oam-image", type: "raster", source: "oam-image" });
 ```
+
+## Opening imagery in QGIS
+
+The quickest way to get OAM imagery into QGIS is the global mosaic TMS.
+In the Browser panel, right-click **XYZ Tiles > New Connection** and
+enter:
+
+```text
+https://global.imagery.hotosm.org/{z}/{x}/{y}.png
+```
+
+It works as a basemap for most projects, there is no file to manage,
+and it always shows the latest imagery in OAM.
+
+Download a single image only when you need the file itself: for
+offline use, raster editing, or republishing.
+
+Which file to pick:
+
+- **GeoTIFF** (`.tif`): the item's `visual` asset as one Cloud
+  Optimized GeoTIFF in the imagery's own CRS. Pick this to measure,
+  digitise, classify or edit the image in QGIS, ArcGIS or Python. You
+  get the pixels, not a basemap.
+- **MBTiles** (`.mbtiles`): the item pre-tiled to Web Mercator. Pick
+  this for fast pan and zoom as a raster layer in QGIS, or offline tiles
+  in an app that reads MBTiles.
+- **PMTiles** (`.pmtiles`): the same tiles as one archive for static
+  hosting. Pick this for a web map served from object storage or a
+  static host. Most QGIS builds cannot read raster PMTiles yet, so use
+  MBTiles for desktop GIS.
+
+PMTiles and MBTiles are generated on demand, so the first click can
+take a minute for large images. Click the button again to check status.
