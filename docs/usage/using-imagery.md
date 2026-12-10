@@ -5,8 +5,7 @@ Most integrations only need a map endpoint, and the
 XYZ URL that works as a basemap in QGIS, JOSM, iD and web maps, and
 always shows the current catalogue. Download a single image only when
 you need it offline, as editable pixels, or to republish elsewhere;
-[Opening downloads in QGIS](#opening-downloads-in-qgis) covers those
-cases.
+[Opening imagery in QGIS](#opening-imagery-in-qgis) covers those cases.
 
 All endpoints below send `Access-Control-Allow-Origin: *`, including on
 redirects, so they work from browser JavaScript.
@@ -116,12 +115,22 @@ map.addSource("oam-image", {
 map.addLayer({ id: "oam-image", type: "raster", source: "oam-image" });
 ```
 
-## Opening downloads in QGIS
+## Opening imagery in QGIS
 
-Download a file only when the [global mosaic TMS](#global-mosaic-tms)
-does not fit: you need to work offline, analyse or edit the image as
-one raster, or republish the tiles yourself. For a basemap in QGIS, add
-the TMS connection instead - it needs no download and stays current.
+The quickest way to get OAM imagery into QGIS is the global mosaic TMS.
+In the Browser panel, right-click **XYZ Tiles > New Connection** and
+enter:
+
+```text
+https://global.imagery.hotosm.org/{z}/{x}/{y}.png
+```
+
+It works as a basemap for most projects, there is no file to manage,
+and it always shows the latest imagery in OAM.
+
+Download a single image when you actually need the pixels: to work
+offline, analyse or edit it as one raster, or republish the tiles
+yourself.
 
 Which file to pick:
 
@@ -159,10 +168,3 @@ PMTiles is meant for static hosting and browser clients rather than
 desktop GIS. Many QGIS builds ship an older GDAL that cannot read raster
 PMTiles yet, so use the MBTiles download instead. It contains the same
 tiles.
-
-### TMS in QGIS
-
-For a basemap layer rather than a file, add the
-[global mosaic TMS](#global-mosaic-tms): in the Browser panel,
-right-click **XYZ Tiles > New Connection**, then enter
-`https://global.imagery.hotosm.org/{z}/{x}/{y}.png`.
