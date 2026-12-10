@@ -608,11 +608,6 @@ hotosm-auth {
   color: var(--oam-grey-500);
 }
 
-/* Empty until a dialog says what it did, so it takes no room until then. */
-.oam-imagery-notice:not(:empty) {
-  margin-bottom: 1rem;
-}
-
 /* The status of an upload opens its dialog, so it is a button that looks like its tag. */
 .oam-status-button {
   padding: 0;

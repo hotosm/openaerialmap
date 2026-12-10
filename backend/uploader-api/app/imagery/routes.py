@@ -327,7 +327,7 @@ def _details_context(item: dict[str, Any]) -> dict[str, Any]:
 
 
 def _closing(message: str, variant: str, status_code: int) -> Template:
-    """Close the dialog and say what happened above the list, which asks again.
+    """Close the dialog and say what happened in a toast, while the list asks again.
 
     The dialog closes on the same event the list asks again on.
     """
@@ -335,7 +335,7 @@ def _closing(message: str, variant: str, status_code: int) -> Template:
         template_name="partials/imagery_notice.html",
         context={"message": message, "variant": variant},
         re_target="#imagery-notice",
-        re_swap="innerHTML",
+        re_swap="beforeend",
         trigger_event="imagery-changed",
         after="receive",
         status_code=status_code,

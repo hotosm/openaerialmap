@@ -464,8 +464,8 @@ def test_a_transfer_closes_the_dialog_and_says_so_above_the_list(
     assert resp.status_code == status.HTTP_200_OK
     assert props[OWNER_FIELD] == "hotosm-org|org-1"
     assert resp.headers["HX-Retarget"] == "#imagery-notice"
-    assert resp.headers["HX-Reswap"] == "innerHTML"
-    assert '<wa-callout variant="success">' in resp.text
+    assert resp.headers["HX-Reswap"] == "beforeend"
+    assert '<wa-toast-item variant="success"' in resp.text
     assert "Transferred Ward 5 &lt;ortho&gt; to Mappers." in resp.text
     assert "<form" not in resp.text
     assert [c.new_value for c in client.recorded] == ["hotosm-org|org-1"]
@@ -512,7 +512,8 @@ def test_a_refusal_the_dialog_cannot_fix_closes_it(
 
     assert resp.status_code == status.HTTP_403_FORBIDDEN
     assert resp.headers["HX-Retarget"] == "#imagery-notice"
-    assert '<wa-callout variant="danger">' in resp.text
+    assert '<wa-toast-item variant="danger"' in resp.text
+    assert 'duration="0"' in resp.text
     assert "imagery-changed" in resp.headers["HX-Trigger"]
     assert props[OWNER_FIELD] == account["sub"]
     assert client.recorded == []

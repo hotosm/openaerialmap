@@ -501,8 +501,8 @@ def test_a_save_closes_the_dialog_and_says_so_above_the_list(
     assert resp.status_code == status.HTTP_200_OK
     assert props["title"] == "New title"
     assert resp.headers["HX-Retarget"] == "#imagery-notice"
-    assert resp.headers["HX-Reswap"] == "innerHTML"
-    assert '<wa-callout variant="success">' in resp.text
+    assert resp.headers["HX-Reswap"] == "beforeend"
+    assert '<wa-toast-item variant="success"' in resp.text
     assert "Saved the details of New title." in resp.text
     assert "<form" not in resp.text
     # The dialog closes, and the list asks again, on the same event.
