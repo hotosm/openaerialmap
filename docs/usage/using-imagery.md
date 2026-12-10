@@ -128,9 +128,7 @@ https://global.imagery.hotosm.org/{z}/{x}/{y}.png
 It works as a basemap for most projects, there is no file to manage,
 and it always shows the latest imagery in OAM.
 
-Download a single image when you actually need the pixels: to work
-offline, analyse or edit it as one raster, or republish the tiles
-yourself.
+Download a single image when you actually need the pixels.
 
 Which file to pick:
 
