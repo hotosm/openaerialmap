@@ -1,7 +1,12 @@
 # Using OAM Imagery
 
-Three ways to pull OAM imagery into another application, depending on
-what you need.
+Most integrations only need a map endpoint, and the
+[global mosaic TMS](#global-mosaic-tms) fits nearly all of them: one
+XYZ URL that works as a basemap in QGIS, JOSM, iD and web maps, and
+always shows the current catalogue. Download a single image only when
+you need it offline, as editable pixels, or to republish elsewhere;
+[Opening downloads in QGIS](#opening-downloads-in-qgis) covers those
+cases.
 
 All endpoints below send `Access-Control-Allow-Origin: *`, including on
 redirects, so they work from browser JavaScript.
@@ -113,15 +118,24 @@ map.addLayer({ id: "oam-image", type: "raster", source: "oam-image" });
 
 ## Opening downloads in QGIS
 
-The image card in browse offers three files per image. Which one to use
-in QGIS depends on what you need:
+Download a file only when the [global mosaic TMS](#global-mosaic-tms)
+does not fit: you need to work offline, analyse or edit the image as
+one raster, or republish the tiles yourself. For a basemap in QGIS, add
+the TMS connection instead - it needs no download and stays current.
 
-- **Download GeoTIFF** (`.tif`): the item's `visual` asset, a Cloud
-  Optimized GeoTIFF in the imagery's own CRS.
-- **PMTiles** (`.pmtiles`): tiles for the item in a single archive, read
-  by web clients over HTTP range requests.
-- **MBTiles** (`.mbtiles`): the same tiles in an SQLite-based archive
-  that desktop GIS reads natively.
+Which file to pick:
+
+- **GeoTIFF** (`.tif`): the item's `visual` asset as one Cloud
+  Optimized GeoTIFF in the imagery's own CRS. Pick this to measure,
+  digitise, classify or edit the image in QGIS, ArcGIS or Python. You
+  get the pixels, not a basemap.
+- **MBTiles** (`.mbtiles`): the item pre-tiled to Web Mercator. Pick
+  this for fast pan and zoom as a raster layer in QGIS, or offline tiles
+  in an app that reads MBTiles.
+- **PMTiles** (`.pmtiles`): the same tiles as one archive for static
+  hosting. Pick this for a web map served from object storage or a
+  static host. Most QGIS builds cannot read raster PMTiles yet, so use
+  MBTiles for desktop GIS.
 
 PMTiles and MBTiles are generated on demand, so the first click can
 take a minute for large images. Click the button again to check status.
@@ -146,9 +160,9 @@ desktop GIS. Many QGIS builds ship an older GDAL that cannot read raster
 PMTiles yet, so use the MBTiles download instead. It contains the same
 tiles.
 
-### TMS instead of a download
+### TMS in QGIS
 
-If you want the imagery as a basemap layer rather than a file, add the
-[global mosaic TMS](#global-mosaic-tms) connection: in the Browser
-panel, right-click **XYZ Tiles > New Connection**, then use the URL
-above.
+For a basemap layer rather than a file, add the
+[global mosaic TMS](#global-mosaic-tms): in the Browser panel,
+right-click **XYZ Tiles > New Connection**, then enter
+`https://global.imagery.hotosm.org/{z}/{x}/{y}.png`.
