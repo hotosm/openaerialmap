@@ -90,9 +90,7 @@ class Step:
     state: str
 
 
-# The pipeline reports more statuses than a contributor needs to tell apart:
-# each step has a label for the dialog and a title for the list's status.
-# Processing is set once the file is in and queued, so it starts the checks.
+# Fewer steps than pipeline statuses, each with a dialog label and a list title.
 _STEPS = (
     ("Upload the file", "Uploading", {UploadStatus.INITIATED}),
     (
@@ -105,6 +103,7 @@ _STEPS = (
             UploadStatus.VALIDATING,
         },
     ),
+    # UPLOADING is the pipeline storing the converted file, not the user's upload.
     ("Convert", "Converting", {UploadStatus.CONVERTING, UploadStatus.UPLOADING}),
     ("Publish", "Publishing", {UploadStatus.REGISTERING}),
 )
@@ -117,11 +116,7 @@ def _step_index(status: str | None) -> int | None:
 
 
 def status_title(status: str | None) -> str | None:
-    """Name the step an upload is at, or return the status when it has none.
-
-    "Uploading" is also what the pipeline calls storing the converted file,
-    which a contributor knows as converting.
-    """
+    """Name the step an upload is at, or return the status when it has none."""
     current = _step_index(status)
     return status if current is None else _STEPS[current][1]
 

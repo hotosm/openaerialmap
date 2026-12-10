@@ -380,11 +380,7 @@ class DbUpload:
     async def get_visible(
         cls, db: AsyncConnection, upload_id: str, user_sub: str
     ) -> Self | None:
-        """Fetch an upload the user owns, or anyone's once it is published.
-
-        Whether someone's upload failed is theirs alone to know. A published
-        one still needs the caller to check who may see its Item.
-        """
+        """Fetch an upload the user owns, or anyone's once it is published."""
         async with db.cursor(row_factory=class_row(cls)) as cur:
             await cur.execute(
                 "SELECT * FROM uploads WHERE id = %(id)s "
@@ -445,10 +441,7 @@ class DbUpload:
     async def filenames(
         cls, db: AsyncConnection, ids: list[str]
     ) -> dict[str, str | None]:
-        """Map the Items that came through an upload to the file uploaded for them.
-
-        None for an upload with no filename; Items with no upload are left out.
-        """
+        """Map the Items that came through an upload to the file uploaded for them."""
         # Ingested Items have ids that are not UUIDs, and the column would refuse them.
         upload_ids = []
         for item_id in ids:

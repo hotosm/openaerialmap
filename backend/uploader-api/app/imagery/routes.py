@@ -57,9 +57,8 @@ log = logging.getLogger(__name__)
 
 OWNER_FIELD = "oam:owner_id"
 _NOT_FOUND = "No published imagery has that id."
-# Answers no change in the dialog can fix, so it closes and the list says why.
+# Refusals the dialog cannot fix, so it closes and a toast says why.
 _NOT_FOR_THE_DIALOG = frozenset({status.HTTP_403_FORBIDDEN, status.HTTP_404_NOT_FOUND})
-# Said after a save or a transfer, under what changed.
 _MAP_FOLLOWS = "The map follows when the global mosaic next rebuilds."
 
 
@@ -118,8 +117,6 @@ _INVALID = {
     "license": "Choose a license from the list.",
 }
 
-# What to tell the user when a licence change is refused. "License" as the
-# upload form and Browse spell it.
 _LICENCE_REFUSED = {
     LicenceNotOffered: (
         "OpenAerialMap does not offer that license. Choose CC-BY 4.0, "
@@ -246,8 +243,6 @@ def _owner_context(
     """Build what the owner form shows: who owns the Item and who else could."""
     user_sub = get_user_sub(auth_user)
     current = item.get("properties", {}).get(OWNER_FIELD)
-    # The current owner stays in the list, selected, so the choice reads as a
-    # change from it.
     choices = [
         {"id": user_sub, "name": f"Yourself ({get_user_username(auth_user)})"},
         *({"id": org.owner_id, "name": org.name} for org in orgs),
@@ -276,7 +271,7 @@ def _date(value: str | None) -> str | None:
 def _summary(item: dict[str, Any]) -> dict[str, Any]:
     """Describe the imagery for its page: a preview and a few facts."""
     props = item.get("properties", {})
-    # A range ends when the imagery was last captured; Browse shows that date too.
+    # Browse dates a range by its end, so Manage does too.
     captured = _date(
         props.get("datetime")
         or props.get("end_datetime")
@@ -327,10 +322,7 @@ def _details_context(item: dict[str, Any]) -> dict[str, Any]:
 
 
 def _closing(message: str, variant: str, status_code: int) -> Template:
-    """Close the dialog and say what happened in a toast, while the list asks again.
-
-    The dialog closes on the same event the list asks again on.
-    """
+    """Close the dialog and say what happened in a toast, as the list reloads."""
     return HTMXTemplate(
         template_name="partials/imagery_notice.html",
         context={"message": message, "variant": variant},
@@ -665,10 +657,9 @@ async def _published_dialog(
             return _Dialog(
                 _UPLOAD_DIALOG, _dialog_problem(str(err.detail)), err.status_code
             )
-        # Its uploader still sees how it went, as it was uploaded.
         return _Dialog(_UPLOAD_DIALOG, _upload_context(upload))
     if item is None:
-        # Taken out of the catalogue since; only its uploader has a reason to look.
+        # Taken out of the catalogue since, so only its uploader may look.
         if not mine:
             return _Dialog(
                 _UPLOAD_DIALOG, _dialog_problem(_NO_UPLOAD), status.HTTP_404_NOT_FOUND
@@ -682,7 +673,6 @@ async def _published_dialog(
 
 
 def _moment(when: datetime | None) -> str | None:
-    """Label a time down to the minute, in UTC."""
     if when is None:
         return None
     when = when.astimezone(UTC)
@@ -700,7 +690,6 @@ def _upload_context(upload: DbUpload, title: str | None = None) -> dict[str, Any
         "steps": listing.upload_steps(upload.status),
         "started": _moment(upload.created_at),
         # Nothing writes to an upload once it ends, so its last write is the end.
-        # While it runs, parts arriving move it too, so it says nothing then.
         "finished": _moment(upload.updated_at) if ended else None,
     }
 
@@ -713,10 +702,7 @@ def _upload_context(upload: DbUpload, title: str | None = None) -> dict[str, Any
 async def upload_dialog(
     upload_id: str, auth_user: object | None, db: AsyncConnection, request: Request
 ) -> Response:
-    """Open the dialog that follows an upload.
-
-    The caller's own, or a published one whose Item Manage lists for them.
-    """
+    """Open the dialog that follows an upload."""
     if auth_user is None:
         return _signed_out(request)
     upload = await _visible_upload(db, upload_id, get_user_sub(auth_user))
@@ -744,7 +730,7 @@ async def _transfer(
     if data.current != (current or ""):
         return _owner_conflict(item, auth_user, orgs)
     if data.owner == current:
-        # The form keeps its button off for this; a second tab can still get here.
+        # The form disables this choice, but a second tab can still send it.
         return HTMXTemplate(
             template_name="partials/imagery_owner.html",
             context=_owner_context(item, auth_user, orgs),
@@ -752,8 +738,7 @@ async def _transfer(
             re_swap="outerHTML",
         )
     owner = _transfer_target(data.owner, user_sub, orgs)
-    # Recorded first, in the request's transaction: if the Item cannot be
-    # written, the record rolls back with it.
+    # Recorded first, so a refused write rolls the record back with the request.
     await DbImageryChange.create(
         db,
         DbImageryChange(
@@ -778,8 +763,7 @@ async def _transfer(
     log.info("Transferred %s from %s to %s by %s", item_id, current, owner, user_sub)
     moved_to = _owner_name(owner, user_sub, orgs)
     message = f"Transferred {_summary(updated)['title']} to {moved_to}. {_MAP_FOLLOWS}"
-    # Handing imagery to an organisation the caller only belongs to ends their
-    # say over it, and the list drops its edit link.
+    # A member who is not a manager loses edit rights once it is handed over.
     if not organisations.can_edit(owner, user_sub, orgs):
         message += f" Only an owner or manager of {moved_to} can change it now."
     return _done(message)
@@ -811,11 +795,7 @@ async def transfer_imagery(
     db: AsyncConnection,
     request: Request,
 ) -> Template:
-    """Transfer published imagery to another owner.
-
-    A transfer closes the dialog and says so above the list; a refusal the
-    caller can act on stays in the form.
-    """
+    """Transfer published imagery to another owner."""
     _require_htmx(request)
     try:
         return await _transfer(item_id, data, auth_user, db, request)
@@ -831,7 +811,7 @@ def _details_conflict(item: dict[str, Any]) -> Template:
             **_details_context(item),
             "conflict": (
                 "Someone changed this imagery while you had it open. The form now "
-                "shows the latest details; make your change again."
+                "shows the latest details. Make your change again."
             ),
         },
         re_target="#imagery-details",
@@ -922,11 +902,7 @@ async def save_details(
     db: AsyncConnection,
     request: Request,
 ) -> Template:
-    """Correct the details of published imagery.
-
-    A save closes the dialog and says so above the list; a refusal the caller
-    can act on stays in the form.
-    """
+    """Correct the details of published imagery."""
     _require_htmx(request)
     try:
         return await _save_details(item_id, data, auth_user, db, request)

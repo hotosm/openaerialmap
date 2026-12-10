@@ -78,8 +78,7 @@ async def test_filenames_come_from_the_uploads_behind_items(db, new_upload):
         db, [upload.id, nameless.id, "legacy-item-7", str(uuid.uuid4())]
     )
 
-    # Ingested Items have no upload row, and ids that are not UUIDs are fine.
-    # An upload with no filename still says the Item came through one.
+    # Ingested Items have ids that are not UUIDs and no upload row.
     assert names == {upload.id: "ward5.tif", nameless.id: None}
 
 
@@ -90,7 +89,6 @@ async def test_no_ids_is_no_query(db):
 
 @pytest.mark.asyncio
 async def test_only_a_published_upload_reaches_anyone_but_its_uploader(db, new_upload):
-    """Whether it failed is its uploader's alone; the route checks the rest."""
     published = await new_upload(status="Succeeded")
     failed = await new_upload(status="Failed")
 

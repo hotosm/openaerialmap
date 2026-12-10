@@ -501,7 +501,6 @@ hotosm-auth {
   --width: 34rem;
 }
 
-/* A notice in a dialog sits above the form it answers, not against it. */
 .oam-dialog wa-callout {
   margin-bottom: 1rem;
 }
@@ -693,7 +692,6 @@ hotosm-auth {
   margin: 0;
 }
 
-/* Captured, owner and dates sit under the row's text, a step smaller than it. */
 .oam-imagery-list td > .oam-muted {
   font-size: var(--oam-text-x-small);
 }

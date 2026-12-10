@@ -125,7 +125,7 @@ async def report_checksum(
     if duplicate_of:
         warning = (
             f"These bytes are already published as item {duplicate_of}. "
-            "Continuing; the new item will be a second copy."
+            "Continuing, so the new item will be a second copy."
         )
         log.info(
             "Upload %s has the same original checksum as item %s",

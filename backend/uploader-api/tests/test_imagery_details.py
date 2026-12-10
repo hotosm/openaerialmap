@@ -296,7 +296,6 @@ async def test_only_who_may_edit_can_save(  # noqa: PLR0913
 
     resp = await _save(db, account, item_id=item_id, title="New title")
 
-    # Nothing in the dialog can change that, so it closes and the list says why.
     assert resp.status_code == expected
     assert resp.context["variant"] == "danger"
     assert props["title"] == "Old title"
@@ -399,7 +398,6 @@ async def test_a_save_based_on_stale_values_is_refused(
 
     resp = await _save(db, account, title="New title")
 
-    # The form shows what is stored now, and says why.
     assert resp.status_code == status.HTTP_409_CONFLICT
     assert resp.context["details"]["title"] == "Their title"
     assert "make your change again" in resp.context["conflict"]
@@ -413,7 +411,7 @@ async def test_a_save_based_on_stale_values_is_refused(
     [
         # Still theirs to edit, so the form shows the latest details.
         ("title", "Their title", status.HTTP_409_CONFLICT),
-        # No longer theirs, so the dialog closes and the list says why.
+        # No longer theirs, so the dialog closes.
         (OWNER_FIELD, "hotosm|someone-else", status.HTTP_403_FORBIDDEN),
     ],
 )
@@ -505,7 +503,6 @@ def test_a_save_closes_the_dialog_and_says_so_above_the_list(
     assert '<wa-toast-item variant="success"' in resp.text
     assert "Saved the details of New title." in resp.text
     assert "<form" not in resp.text
-    # The dialog closes, and the list asks again, on the same event.
     assert "imagery-changed" in resp.headers["HX-Trigger"]
     assert [c.field for c in client.recorded] == ["title"]
 

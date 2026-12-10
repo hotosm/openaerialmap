@@ -96,7 +96,6 @@ def test_only_a_failure_that_could_land_next_time_is_retried():
 
 
 def test_a_signed_in_upload_goes_to_manage_once_queued():
-    """Manage follows it from there; an anonymous one is only listed on this page."""
     listener = UPLOADER_JS.split('form.addEventListener("submit"')[1]
     leave = listener.index('window.location.assign("/imagery")')
     assert listener.index("submitted = true;") < leave

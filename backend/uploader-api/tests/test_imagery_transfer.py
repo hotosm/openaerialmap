@@ -177,7 +177,6 @@ async def test_the_same_owner_changes_nothing(db, account, member_of, catalogue)
 
     resp = await _transfer(db, account, owner=account["sub"])
 
-    # The form again, not a transfer to report.
     assert resp.template_name == "partials/imagery_owner.html"
     assert await _history(db) == []
 
@@ -257,7 +256,6 @@ async def test_a_choice_made_on_an_older_page_is_refused(
         db, account, owner=_OTHER_ORG.owner_id, current=account["sub"]
     )
 
-    # The form shows the owner as it is now, and says why.
     assert resp.status_code == status.HTTP_409_CONFLICT
     assert resp.context["owner_id"] == _ORG.owner_id
     assert resp.context["conflict"].endswith("It now belongs to Mappers.")
@@ -406,7 +404,6 @@ def test_the_page_offers_every_owner_with_the_current_one_chosen(
     }
     select = re.search(r'<wa-select\s+name="owner"[^>]*>', resp.text)[0]
     assert 'value="hotosm-org|org-1"' in select
-    # Transfer waits for another owner to be chosen.
     assert '<wa-button type="submit" variant="brand" disabled>' in resp.text
 
 
@@ -469,7 +466,6 @@ def test_a_transfer_closes_the_dialog_and_says_so_above_the_list(
     assert "Transferred Ward 5 &lt;ortho&gt; to Mappers." in resp.text
     assert "<form" not in resp.text
     assert [c.new_value for c in client.recorded] == ["hotosm-org|org-1"]
-    # The dialog closes, and the list asks again, on the same event.
     assert "imagery-changed" in resp.headers["HX-Trigger"]
 
 
@@ -498,7 +494,6 @@ def test_handing_imagery_to_where_the_caller_is_only_a_member_leaves_no_way_to_e
 def test_a_refusal_the_dialog_cannot_fix_closes_it(
     client, account, signed_in, member_of, catalogue
 ):
-    """Asking to close and open again would not help, so the list says why."""
     signed_in(account)
     member_of(_ORG)
     props = catalogue(account["sub"])

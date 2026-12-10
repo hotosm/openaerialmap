@@ -149,10 +149,7 @@ def published(monkeypatch):
 
 @pytest.fixture
 def own_uploads(monkeypatch):
-    """The uploads behind the detail dialog, by id.
-
-    Their owner gets them, and anyone gets a published one.
-    """
+    """The uploads behind the detail dialog, by id."""
     store = SimpleNamespace(uploads={}, asked=[])
 
     async def get_visible(db, upload_id, user_sub):
@@ -228,7 +225,6 @@ def test_unpublished_uploads_come_before_published_imagery(
 
     assert resp.status_code == status.HTTP_200_OK
     assert resp.text.index("Still checking") < resp.text.index("ward-5")
-    # The step it is at, as the dialog names it, not the pipeline's status.
     assert ">Checking</wa-tag" in resp.text
     assert "Validating" not in resp.text
     assert 'aria-current="page">Manage' in resp.text
@@ -696,9 +692,7 @@ def test_a_published_upload_shows_every_step_done(  # noqa: PLR0913
     assert "<dt>Finished</dt>" in resp.text
     assert "26 Nov 2026, 11:02 UTC" in resp.text
     assert "w.tif" in resp.text
-    # Named as the imagery is now, not as it was uploaded.
     assert '<span slot="label">Renamed since</span>' in resp.text
-    # Editing stays in the list, by the row's own link.
     assert "Edit imagery" not in resp.text
     assert "every 5s" not in resp.text
 
@@ -707,7 +701,6 @@ def test_a_published_upload_shows_every_step_done(  # noqa: PLR0913
 def test_organisation_imagery_shows_its_steps_to_the_organisation(  # noqa: PLR0913
     client, account, signed_in, member_of, own_uploads, monkeypatch, role
 ):
-    """A colleague's upload, as Manage lists it for the whole organisation."""
     signed_in(account)
     member_of(organisations.Organisation(id="org-1", name="Mappers", role=role))
     upload = _upload({"sub": "hotosm|a-colleague"}, status="Succeeded")
@@ -741,7 +734,7 @@ def test_a_published_upload_manage_does_not_list_is_not_found(  # noqa: PLR0913
 def test_a_catalogue_that_does_not_answer(  # noqa: PLR0913
     client, account, signed_in, member_of, own_uploads, monkeypatch, whose, expected
 ):
-    """Its uploader still sees how it went; anyone else cannot be checked."""
+    """Its uploader still sees how it went, but no one else can be checked."""
     signed_in(account)
     member_of()
     uploader = account if whose == "mine" else {"sub": "hotosm|a-colleague"}
