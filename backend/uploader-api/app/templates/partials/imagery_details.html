@@ -1,12 +1,7 @@
-<!-- A save answers with this whole section, so the form and the values it
-     is compared against always match what was just written. -->
 <section id="imagery-details">
-  {% if saved %}
-  <wa-callout variant="success">
-    <span
-      >Saved. My imagery shows the new details straight away; the map follows when the global
-      mosaic next rebuilds.</span
-    >
+  {% if conflict %}
+  <wa-callout variant="warning">
+    <span>{{ conflict }}</span>
   </wa-callout>
   {% elif unchanged %}
   <wa-callout variant="neutral">
@@ -51,17 +46,17 @@
       hint="Camera or sensor model, e.g. DJI Zenmuse P1."
     ></wa-input>
     {% if licence_locked %}
-    <p>Licence: <strong>{{ licence }}</strong></p>
+    <p>License: <strong>{{ licence }}</strong></p>
     <p class="oam-muted">
-      The licence stays as it is: no licence OpenAerialMap offers is known to allow more, and
+      The license stays as it is: no license OpenAerialMap offers is known to allow more, and
       people already use the imagery under the current terms.
     </p>
     {% else %}
     <wa-select
       name="license"
-      label="Licence"
+      label="License"
       value="{{ details.license }}"
-      hint="A licence can only change to one that allows more, since people already use the imagery under the current terms."
+      hint="A license can only change to one that allows more, since people already use the imagery under the current terms."
     >
       {% for licence in licences %}
       <wa-option value="{{ licence }}">{{ licence }}</wa-option>

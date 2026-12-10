@@ -3,7 +3,13 @@
 import pytest
 
 from app.db.models import TERMINAL_STATUSES, UploadStatus
-from app.imagery.listing import PAGE_SIZE, page_numbers, upload_steps, window
+from app.imagery.listing import (
+    PAGE_SIZE,
+    page_numbers,
+    status_title,
+    upload_steps,
+    window,
+)
 
 
 def test_uploads_come_first_and_items_fill_the_page():
@@ -106,3 +112,23 @@ def test_every_status_still_processing_has_a_step():
     for status in UploadStatus:
         if status not in TERMINAL_STATUSES:
             assert upload_steps(status) is not None, status
+
+
+@pytest.mark.parametrize(
+    ("status", "title"),
+    [
+        ("Initiated", "Uploading"),
+        ("Downloading", "Checking"),
+        ("Validating", "Checking"),
+        # The pipeline storing the converted file, not the contributor uploading.
+        ("Uploading", "Converting"),
+        ("Registering", "Publishing"),
+    ],
+)
+def test_the_list_names_the_step_rather_than_the_status(status, title):
+    assert status_title(status) == title
+
+
+@pytest.mark.parametrize("status", ["Failed", "Error", "Aborted", "Uploaded", None])
+def test_a_status_with_no_step_is_shown_as_it_is(status):
+    assert status_title(status) == status

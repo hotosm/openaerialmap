@@ -149,15 +149,21 @@ def published(monkeypatch):
 
 @pytest.fixture
 def own_uploads(monkeypatch):
-    """The uploads behind the detail dialog, by id; only their owner gets them."""
+    """The uploads behind the detail dialog, by id."""
     store = SimpleNamespace(uploads={}, asked=[])
 
-    async def get_owned(db, upload_id, user_sub):
+    async def get_visible(db, upload_id, user_sub):
         store.asked.append(upload_id)
         upload = store.uploads.get(upload_id)
-        return upload if upload and upload.user_sub == user_sub else None
+        if upload and (upload.user_sub == user_sub or upload.status == "Succeeded"):
+            return upload
+        return None
 
-    monkeypatch.setattr(DbUpload, "get_owned", get_owned)
+    async def no_item(item_id):
+        return None
+
+    monkeypatch.setattr(DbUpload, "get_visible", get_visible)
+    monkeypatch.setattr(pgstac, "get_item", no_item)
     return store
 
 
@@ -205,9 +211,9 @@ def test_unpublished_uploads_come_before_published_imagery(
     imagery["uploads"] = [
         DbUpload(
             id=str(uuid.uuid4()),
-            title="Still converting",
+            title="Still checking",
             filename="a.tif",
-            status="Converting",
+            status="Validating",
             created_at=datetime(2026, 11, 26, 10, 35, tzinfo=UTC),
         )
     ]
@@ -218,7 +224,9 @@ def test_unpublished_uploads_come_before_published_imagery(
         resp = client.get("/imagery")
 
     assert resp.status_code == status.HTTP_200_OK
-    assert resp.text.index("Still converting") < resp.text.index("ward-5")
+    assert resp.text.index("Still checking") < resp.text.index("ward-5")
+    assert ">Checking</wa-tag" in resp.text
+    assert "Validating" not in resp.text
     assert 'aria-current="page">Manage' in resp.text
     assert "ward5.tif" in resp.text
     assert 'href="/imagery/ward-5"' in resp.text
@@ -613,7 +621,10 @@ def test_an_upload_in_progress_shows_where_it_got_to(
 ):
     signed_in(account)
     upload = _upload(
-        account, status="Converting", message="Converting to Cloud-Optimized GeoTIFF…"
+        account,
+        status="Converting",
+        message="Converting to Cloud-Optimized GeoTIFF…",
+        updated_at=datetime(2026, 11, 26, 10, 50, tzinfo=UTC),
     )
     own_uploads.uploads[upload.id] = upload
 
@@ -625,6 +636,9 @@ def test_an_upload_in_progress_shows_where_it_got_to(
     assert "26 Nov 2026, 10:35 UTC" in resp.text
     assert 'class="oam-steps__current"' in resp.text
     assert "Converting to Cloud-Optimized GeoTIFF…" in resp.text
+    # The last write is not when this step began, so it is not shown as one.
+    assert "Finished" not in resp.text
+    assert "10:50" not in resp.text
     # It keeps asking until the upload stops, without reopening the dialog.
     assert 'hx-trigger="every 5s"' in resp.text
     assert 'hx-select="#upload-detail"' in resp.text
@@ -651,19 +665,115 @@ def test_a_failed_upload_says_what_went_wrong(client, account, signed_in, own_up
     assert "every 5s" not in resp.text
 
 
-def test_a_published_upload_leads_to_its_edit_dialog(
-    client, account, signed_in, own_uploads
+def _catalogued(monkeypatch, item: dict | None) -> None:
+    async def get_item(item_id):
+        return item
+
+    monkeypatch.setattr(pgstac, "get_item", get_item)
+
+
+def test_a_published_upload_shows_every_step_done(  # noqa: PLR0913
+    client, account, signed_in, member_of, own_uploads, monkeypatch
 ):
     signed_in(account)
-    upload = _upload(account, status="Succeeded")
+    member_of()
+    upload = _upload(
+        account,
+        status="Succeeded",
+        updated_at=datetime(2026, 11, 26, 11, 2, tzinfo=UTC),
+    )
     own_uploads.uploads[upload.id] = upload
+    _catalogued(monkeypatch, _item(upload.id, account["sub"], title="Renamed since"))
 
     with client:
         resp = client.get(f"/imagery/uploads/{upload.id}", headers=_HTMX)
 
-    assert f'hx-get="/imagery/{upload.id}"' in resp.text
-    assert "Edit imagery" in resp.text
+    assert resp.text.count('class="oam-steps__done"') == 4
+    assert "<dt>Finished</dt>" in resp.text
+    assert "26 Nov 2026, 11:02 UTC" in resp.text
+    assert "w.tif" in resp.text
+    assert '<span slot="label">Renamed since</span>' in resp.text
+    assert "Edit imagery" not in resp.text
     assert "every 5s" not in resp.text
+
+
+@pytest.mark.parametrize("role", ["member", "manager"])
+def test_organisation_imagery_shows_its_steps_to_the_organisation(  # noqa: PLR0913
+    client, account, signed_in, member_of, own_uploads, monkeypatch, role
+):
+    signed_in(account)
+    member_of(organisations.Organisation(id="org-1", name="Mappers", role=role))
+    upload = _upload({"sub": "hotosm|a-colleague"}, status="Succeeded")
+    own_uploads.uploads[upload.id] = upload
+    _catalogued(monkeypatch, _item(upload.id, "hotosm-org|org-1"))
+
+    with client:
+        resp = client.get(f"/imagery/uploads/{upload.id}", headers=_HTMX)
+
+    assert resp.status_code == status.HTTP_200_OK
+    assert resp.text.count('class="oam-steps__done"') == 4
+
+
+def test_a_published_upload_manage_does_not_list_is_not_found(  # noqa: PLR0913
+    client, account, signed_in, member_of, own_uploads, monkeypatch
+):
+    signed_in(account)
+    member_of()
+    upload = _upload({"sub": "hotosm|a-stranger"}, status="Succeeded")
+    own_uploads.uploads[upload.id] = upload
+    _catalogued(monkeypatch, _item(upload.id, "hotosm|a-stranger"))
+
+    with client:
+        resp = client.get(f"/imagery/uploads/{upload.id}", headers=_HTMX)
+
+    assert resp.status_code == status.HTTP_404_NOT_FOUND
+    assert "oam-steps" not in resp.text
+
+
+@pytest.mark.parametrize(("whose", "expected"), [("mine", 200), ("a colleague's", 503)])
+def test_a_catalogue_that_does_not_answer(  # noqa: PLR0913
+    client, account, signed_in, member_of, own_uploads, monkeypatch, whose, expected
+):
+    """Its uploader still sees how it went, but no one else can be checked."""
+    signed_in(account)
+    member_of()
+    uploader = account if whose == "mine" else {"sub": "hotosm|a-colleague"}
+    upload = _upload(uploader, status="Succeeded")
+    own_uploads.uploads[upload.id] = upload
+
+    async def down(item_id):
+        raise psycopg.OperationalError("connection refused")
+
+    monkeypatch.setattr(pgstac, "get_item", down)
+
+    with client:
+        resp = client.get(f"/imagery/uploads/{upload.id}", headers=_HTMX)
+
+    assert resp.status_code == expected
+    if whose == "mine":
+        assert '<span slot="label">Ward 5</span>' in resp.text
+    else:
+        assert "The catalogue is not answering." in resp.text
+
+
+def test_published_imagery_opens_its_upload_unless_it_was_ingested(
+    client, account, signed_in, member_of, imagery
+):
+    signed_in(account)
+    member_of()
+    uploaded = str(uuid.uuid4())
+    imagery["items"] = [
+        _item(uploaded, account["sub"]),
+        _item("legacy-7", account["sub"]),
+    ]
+    imagery["filenames"] = {uploaded: "ward5.tif"}
+
+    with client:
+        resp = client.get("/imagery")
+
+    assert f'hx-get="/imagery/uploads/{uploaded}"' in resp.text
+    assert 'hx-get="/imagery/uploads/legacy-7"' not in resp.text
+    assert resp.text.count('<wa-tag variant="success" size="s">Published</wa-tag>') == 2
 
 
 @pytest.mark.parametrize("whose", ["someone else", "nobody", "not a uuid"])
