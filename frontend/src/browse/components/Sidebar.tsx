@@ -7,9 +7,10 @@ interface Props {
   features: ImageFeature[];
   onSelect: (f: ImageFeature | null) => void;
   selectedFeature: ImageFeature | null;
+  onClose?: () => void;
 }
 
-export default function Sidebar({ features, onSelect, selectedFeature }: Props) {
+export default function Sidebar({ features, onSelect, selectedFeature, onClose }: Props) {
   const [visibleCount, setVisibleCount] = useState(SIDEBAR_PAGE_SIZE);
   const listRef = useRef<HTMLDivElement | null>(null);
   // Track the previous feature-id list in state (not a ref) so React's
@@ -67,11 +68,21 @@ export default function Sidebar({ features, onSelect, selectedFeature }: Props) 
       ref={listRef}
       className="flex-1 overflow-y-auto bg-gray-50 relative scroll-smooth font-sans"
     >
-      <div className="p-5 border-b border-gray-200 bg-white sticky top-0 z-20 shadow-sm">
+      <div className="p-5 border-b border-gray-200 bg-white sticky top-0 z-20 shadow-sm flex items-center justify-between gap-3">
         <p className="text-xs font-bold text-gray-400 uppercase tracking-wider flex items-center gap-2">
           <span className="w-2 h-2 rounded-full bg-cyan-500" />
           {headerText}
         </p>
+        {onClose && (
+          <button
+            type="button"
+            aria-label="Close image list"
+            className="-mr-2 flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full text-gray-500 transition-colors hover:bg-gray-100 hover:text-gray-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-600 md:hidden"
+            onClick={onClose}
+          >
+            <wa-icon name="xmark" variant="solid" auto-width class="text-sm" aria-hidden="true" />
+          </button>
+        )}
       </div>
 
       <div className="p-4 space-y-4">
