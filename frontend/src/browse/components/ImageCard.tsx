@@ -380,7 +380,7 @@ export default function ImageCard({ feature, onSelect, isSelected }: Props) {
             </div>
             <div className="flex gap-2">
               <wa-button size="s" appearance="outlined" class="flex-1" onClick={handleOpenId}>
-                Open iD
+                Open iD Editor
               </wa-button>
               <wa-button
                 id={moreActionsId}
@@ -515,7 +515,8 @@ function TilepackButton({ format, state, onGenerate }: TilepackButtonProps) {
           window.open(state.url, "_blank", "noopener,noreferrer");
         }}
       >
-        Download {label}
+        <wa-icon slot="start" name="download" variant="solid" />
+        {label}
       </wa-button>
     );
   }
@@ -559,7 +560,8 @@ function TilepackButton({ format, state, onGenerate }: TilepackButtonProps) {
         onGenerate();
       }}
     >
-      Download {label}
+      <wa-icon slot="start" name="download" variant="solid" />
+      {label}
     </wa-button>
   );
 }
