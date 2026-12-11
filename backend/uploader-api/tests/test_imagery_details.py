@@ -27,6 +27,8 @@ from app.uploads import pgstac
 
 _ORG = organisations.Organisation(id="org-1", name="Mappers", role="manager")
 _HTMX = {"HX-Request": "true"}
+# A deletion's `expires`, still inside its grace period.
+_LATER = "2099-01-01T00:00:00Z"
 
 # What the page shows for the Item `catalogue` stores.
 _SHOWN = {
@@ -210,6 +212,7 @@ def test_the_page_routes_are_registered():
         "/imagery",
         "/imagery/{item_id:str}",
         "/imagery/{item_id:str}/transfer",
+        "/imagery/{item_id:str}/delete",
         "/imagery/uploads/{upload_id:str}",
         "/imagery/{item_id:str}/owner",
         "/imagery/{item_id:str}/details",
@@ -406,12 +409,16 @@ async def test_a_save_based_on_stale_values_is_refused(
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("key", "value"),
-    [("title", "Their title"), (OWNER_FIELD, "hotosm|someone-else")],
+    [
+        ("title", "Their title"),
+        (OWNER_FIELD, "hotosm|someone-else"),
+        ("expires", _LATER),
+    ],
 )
 async def test_a_change_made_after_the_check_is_not_overwritten(  # noqa: PLR0913
     db, account, member_of, catalogue, monkeypatch, key, value
 ):
-    """Edited, or transferred, between reading the Item and writing it."""
+    """Edited, transferred or deleted between reading the Item and writing it."""
     member_of()
     props = catalogue(account["sub"])
     read = pgstac.get_item
@@ -428,6 +435,18 @@ async def test_a_change_made_after_the_check_is_not_overwritten(  # noqa: PLR091
         await _save(db, account, title="New title")
     assert err.value.status_code == status.HTTP_409_CONFLICT
     assert props[key] == value
+
+
+@pytest.mark.asyncio
+async def test_deleted_imagery_cannot_be_edited(db, account, member_of, catalogue):
+    member_of()
+    props = catalogue(account["sub"], expires=_LATER)
+
+    with pytest.raises(HTTPException) as err:
+        await _save(db, account, license="CC-BY-4.0")
+    assert err.value.status_code == status.HTTP_409_CONFLICT
+    assert props["license"] == "CC-BY-NC-4.0"
+    assert await _history(db) == []
 
 
 @pytest.mark.asyncio

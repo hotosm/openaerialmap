@@ -2,6 +2,7 @@
 
 import copy
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime, timedelta, timezone
 
 import psycopg
 import pytest
@@ -30,6 +31,8 @@ class _Pgstac:
         # Writes that fail as a concurrent transaction would make them fail.
         self.conflicts = 0
         self.writes = 0
+        # Rows a lock skips once, as when it waited on an `update_item`.
+        self.rewritten = set()
 
     async def __aenter__(self):
         return self
@@ -56,6 +59,14 @@ class _Pgstac:
             item = params["item"].obj
             self.items[item["id"]] = copy.deepcopy(item)
             self.writes += 1
+        if "FOR UPDATE" in sql:
+            item = self.items.get(params["id"])
+            if item is None or params["id"] in self.rewritten:
+                self.rewritten.discard(params["id"])
+                return _Cursor([])
+            return _Cursor([(item["properties"].get("expires"),)])
+        if "pgstac.delete_item" in sql:
+            del self.items[params["id"]]
         return _Cursor([])
 
 
@@ -125,3 +136,83 @@ async def test_a_patch_gives_up_after_its_retries(catalogue):
         await pgstac.patch_properties("item-1", {_OWNER: "hotosm-org|org-1"})
 
     assert catalogue.items["item-1"]["properties"][_OWNER] == "hotosm|me"
+
+
+_NOW = datetime(2026, 12, 23, 10, tzinfo=UTC)
+
+
+@pytest.mark.parametrize(
+    ("value", "expired"),
+    [
+        ("2026-12-23T10:00:00Z", True),
+        ("2026-12-23T09:59:59Z", True),
+        ("2026-12-23T10:00:01Z", False),
+        # 08:00 at UTC-3 is 11:00 UTC.
+        ("2026-12-23T08:00:00-03:00", False),
+        ("2026-12-23T12:00:00+03:00", True),
+        # No timezone: not a time anyone can be sure of.
+        ("2026-12-01T00:00:00", False),
+        ("next tuesday", False),
+        ("", False),
+        (None, False),
+    ],
+)
+def test_what_counts_as_expired(value, expired):
+    assert pgstac._expired(value, _NOW) is expired
+
+
+def _deleted(catalogue, expires):
+    catalogue.items["item-1"]["properties"]["expires"] = expires
+
+
+@pytest.mark.asyncio
+async def test_an_expired_item_is_deleted(catalogue):
+    _deleted(catalogue, "2026-12-01T00:00:00Z")
+
+    assert await pgstac.delete_item("item-1", expired_by=_NOW) is True
+    assert "item-1" not in catalogue.items
+
+
+@pytest.mark.asyncio
+async def test_an_item_undeleted_before_its_purge_is_kept(catalogue):
+    with pytest.raises(pgstac.ItemChanged):
+        await pgstac.delete_item("item-1", expired_by=_NOW)
+
+    assert "item-1" in catalogue.items
+
+
+@pytest.mark.asyncio
+async def test_an_item_still_in_its_grace_period_is_kept(catalogue):
+    _deleted(catalogue, (_NOW + timedelta(days=1)).isoformat())
+
+    with pytest.raises(pgstac.ItemChanged):
+        await pgstac.delete_item("item-1", expired_by=_NOW)
+
+    assert "item-1" in catalogue.items
+
+
+@pytest.mark.asyncio
+async def test_an_admin_purge_deletes_without_the_expiry_check(catalogue):
+    assert await pgstac.delete_item("item-1") is True
+    assert "item-1" not in catalogue.items
+
+
+@pytest.mark.asyncio
+async def test_a_missing_item_is_not_an_error(catalogue):
+    assert await pgstac.delete_item("nope", expired_by=_NOW) is False
+
+
+@pytest.mark.asyncio
+async def test_an_item_rewritten_while_waiting_for_the_lock_is_still_found(catalogue):
+    """Taking it for gone would delete its files and leave it in the catalogue."""
+    _deleted(catalogue, "2026-12-01T00:00:00Z")
+    catalogue.rewritten.add("item-1")
+
+    assert await pgstac.delete_item("item-1", expired_by=_NOW) is True
+    assert "item-1" not in catalogue.items
+
+
+def test_expires_is_stored_in_utc_to_the_second():
+    when = datetime(2026, 12, 23, 7, 0, 0, 123456, tzinfo=timezone(timedelta(hours=-3)))
+
+    assert pgstac.expires_value(when) == "2026-12-23T10:00:00Z"

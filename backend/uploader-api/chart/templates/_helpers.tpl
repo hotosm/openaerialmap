@@ -88,6 +88,26 @@ DB_NAME via .Values.env and DB_PASSWORD via existingSecret.
 {{- end }}
 
 {{/*
+S3 credentials, shared by the API and the purge job. By key, not envFrom, so a
+secret using different key names (e.g. HOTOSM's shared S3_ACCESS_KEY and
+S3_SECRET_KEY) can be reused as-is.
+*/}}
+{{- define "chart.s3Env" -}}
+{{- if .Values.s3Secret.name -}}
+- name: AWS_ACCESS_KEY_ID
+  valueFrom:
+    secretKeyRef:
+      name: {{ .Values.s3Secret.name | quote }}
+      key: {{ .Values.s3Secret.accessKeyIdKey | quote }}
+- name: AWS_SECRET_ACCESS_KEY
+  valueFrom:
+    secretKeyRef:
+      name: {{ .Values.s3Secret.name | quote }}
+      key: {{ .Values.s3Secret.secretAccessKeyKey | quote }}
+{{- end }}
+{{- end }}
+
+{{/*
 The store's resource name. Mirrors the subchart's fullname logic: a plain
 "<release>-rustfs" is wrong once the release name contains "rustfs", and the app
 then points at a hostname that does not resolve.

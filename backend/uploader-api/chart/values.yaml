@@ -233,6 +233,17 @@ rustfs:
     requests: { cpu: 100m, memory: 256Mi }
     limits: { cpu: "1", memory: 1Gi }
 
+# Daily purge of imagery whose grace period has ended (ADR 0012). Off until an
+# environment has checked its bucket (versioning, CDN caching, copies left by a
+# rename): a purge cannot be undone.
+purge:
+  enabled: false
+  # Off the hour, when traffic is lowest.
+  schedule: "17 3 * * *"
+  backoffLimit: 1
+  activeDeadlineSeconds: 3600
+  ttlSecondsAfterFinished: 86400
+
 # Optionally seed the catalogue from a public STAC API after installation.
 seed:
   enabled: false

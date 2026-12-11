@@ -65,3 +65,14 @@ async def test_the_count_and_the_page_filter_the_same_owners(catalogue):
     # Hydrated, or the Items lack what pgstac keeps on the collection.
     assert "pgstac.content_hydrate" in page_sql
     assert "'created' DESC NULLS LAST" in page_sql
+
+
+@pytest.mark.asyncio
+async def test_deleted_imagery_is_neither_counted_nor_listed(catalogue):
+    catalogue.rows = [(0,)]
+    await pgstac.count_owned(_OWNERS, "hotosm|me")
+    catalogue.rows = []
+    await pgstac.owned_items(_OWNERS, "hotosm|me", limit=20, offset=0)
+
+    for sql, _ in catalogue.queries:
+        assert "NOT (content->'properties' ? 'expires')" in sql

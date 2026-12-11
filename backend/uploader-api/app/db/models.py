@@ -171,6 +171,8 @@ class DbUpload:
     # Organisation the imagery is published for, as `hotosm-org|<id>`. None:
     # the uploading account owns it.
     owner_id: str | None = None
+    purge_started_at: datetime | None = None
+    purged_at: datetime | None = None
 
     def __post_init__(self) -> None:
         """Normalise the primary key to the `str` this class advertises.
@@ -365,6 +367,80 @@ class DbUpload:
             return await cur.fetchone() is not None
 
     @classmethod
+    async def one(cls, db: AsyncConnection, upload_id: str) -> Self | None:
+        """Fetch an upload by ID, whoever owns it."""
+        async with db.cursor(row_factory=class_row(cls)) as cur:
+            await cur.execute(
+                "SELECT * FROM uploads WHERE id = %(id)s;", {"id": upload_id}
+            )
+            return await cur.fetchone()
+
+    @classmethod
+    async def mark_purged(cls, db: AsyncConnection, upload_id: str) -> None:
+        """Record that the imagery is gone, keeping the first purge time."""
+        async with db.cursor() as cur:
+            await cur.execute(
+                "UPDATE uploads SET purged_at = COALESCE(purged_at, NOW()), "
+                "updated_at = NOW() WHERE id = %(id)s;",
+                {"id": upload_id},
+            )
+
+    @classmethod
+    async def mark_purge_started(cls, db: AsyncConnection, upload_id: str) -> None:
+        """Record that a purge began, keeping the first time."""
+        async with db.cursor() as cur:
+            await cur.execute(
+                "UPDATE uploads SET purge_started_at = "
+                "COALESCE(purge_started_at, NOW()), updated_at = NOW() "
+                "WHERE id = %(id)s;",
+                {"id": upload_id},
+            )
+
+    @classmethod
+    async def clear_purge_started(cls, db: AsyncConnection, upload_id: str) -> None:
+        """Forget a purge that found its imagery no longer expired."""
+        async with db.cursor() as cur:
+            await cur.execute(
+                "UPDATE uploads SET purge_started_at = NULL, updated_at = NOW() "
+                "WHERE id = %(id)s AND purged_at IS NULL;",
+                {"id": upload_id},
+            )
+
+    @classmethod
+    async def unfinished_purges(cls, db: AsyncConnection) -> list[Self]:
+        """Return the uploads whose purge began and never ended."""
+        async with db.cursor(row_factory=class_row(cls)) as cur:
+            await cur.execute(
+                "SELECT * FROM uploads WHERE purge_started_at IS NOT NULL "
+                "AND purged_at IS NULL ORDER BY id;"
+            )
+            return await cur.fetchall()
+
+    @classmethod
+    async def purgeable(cls, db: AsyncConnection, ids: list[str]) -> list[Self]:
+        """Return the uploads among `ids` that have not been purged yet.
+
+        Ids that are not uploads, such as provider Items, are left out.
+        """
+        async with db.cursor(row_factory=class_row(cls)) as cur:
+            await cur.execute(
+                "SELECT * FROM uploads WHERE id::text = ANY(%(ids)s) "
+                "AND purged_at IS NULL ORDER BY id;",
+                {"ids": ids},
+            )
+            return await cur.fetchall()
+
+    @classmethod
+    async def purged_since(cls, db: AsyncConnection, since: datetime) -> list[Self]:
+        """Return the uploads purged at or after `since`."""
+        async with db.cursor(row_factory=class_row(cls)) as cur:
+            await cur.execute(
+                "SELECT * FROM uploads WHERE purged_at >= %(since)s ORDER BY id;",
+                {"since": since},
+            )
+            return await cur.fetchall()
+
+    @classmethod
     async def get_owned(
         cls, db: AsyncConnection, upload_id: str, user_sub: str
     ) -> Self | None:
@@ -446,13 +522,14 @@ class DbUpload:
     async def anonymous_by_ids(
         cls, db: AsyncConnection, upload_ids: list[str], limit: int = 20
     ) -> list[Self]:
-        """List anonymous uploads by ID, newest first."""
+        """List anonymous uploads by ID, newest first, leaving purged ones out."""
         if not upload_ids:
             return []
         async with db.cursor(row_factory=class_row(cls)) as cur:
             await cur.execute(
                 "SELECT * FROM uploads WHERE id = ANY(%(ids)s::uuid[]) "
-                "AND user_sub = %(anon)s ORDER BY created_at DESC LIMIT %(n)s;",
+                "AND user_sub = %(anon)s AND purged_at IS NULL "
+                "ORDER BY created_at DESC LIMIT %(n)s;",
                 {"ids": upload_ids, "anon": ANONYMOUS_SUB, "n": limit},
             )
             return await cur.fetchall()
@@ -612,6 +689,7 @@ class DbImageryChange:
     actor_sub: str
     old_value: str | None = None
     new_value: str | None = None
+    reason: str | None = None  # Required for an admin purge.
     id: int | None = None
     changed_at: datetime | None = None
 
@@ -622,10 +700,10 @@ class DbImageryChange:
             await cur.execute(
                 """
                 INSERT INTO imagery_changes
-                    (item_id, field, actor_sub, old_value, new_value)
+                    (item_id, field, actor_sub, old_value, new_value, reason)
                 VALUES
                     (%(item_id)s, %(field)s, %(actor_sub)s, %(old_value)s,
-                     %(new_value)s)
+                     %(new_value)s, %(reason)s)
                 RETURNING *;
                 """,
                 {
@@ -634,6 +712,7 @@ class DbImageryChange:
                     "actor_sub": change.actor_sub,
                     "old_value": change.old_value,
                     "new_value": change.new_value,
+                    "reason": change.reason,
                 },
             )
             return await cur.fetchone()
