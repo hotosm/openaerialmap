@@ -1,3 +1,10 @@
+/* HOT primary turned grey in @hotosm/ui 3, so brand buttons stay red as in the uploader. */
+:root {
+  --wa-color-brand-fill-loud: var(--hot-color-red-600);
+  --wa-color-brand-border-loud: var(--hot-color-red-400);
+  --wa-color-brand-on-loud: #ffffff;
+}
+
 *,
 *::before,
 *::after {
