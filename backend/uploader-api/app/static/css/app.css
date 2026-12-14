@@ -76,7 +76,7 @@ hotosm-auth {
 /* Web Awesome's form-control tokens size buttons for forms (~2.9em tall), which
    overflows the size="s" header and collides with the tool menu. */
 .oam-locale wa-button[slot="trigger"],
-.oam-header-controls hotosm-tool-menu {
+.oam-header-controls hot-tool-menu {
   --wa-form-control-height: 2rem;
   --wa-form-control-padding-inline: 0.375rem;
 }
