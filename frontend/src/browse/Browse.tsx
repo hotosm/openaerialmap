@@ -173,6 +173,7 @@ export default function Browse() {
   const [previewsEnabled, setPreviewsEnabled] = useState(true);
   const [hoveredFeatureId, setHoveredFeatureId] = useState<string | null>(null);
   const [basemap, setBasemap] = useState<Basemap>("light");
+  const [sidebarOpen, setSidebarOpen] = useState(true);
 
   const [filters, setFilters] = useState<Filters>(() => {
     const f = readInitialFilters();
@@ -184,6 +185,10 @@ export default function Browse() {
     setUrlSelectionDone(true);
     setSelectedFeature(feature);
     writeSelectedId(feature ? feature.properties.id : null);
+    // On mobile the list covers the map, so reveal the selected image.
+    if (feature && window.matchMedia("(max-width: 767px)").matches) {
+      setSidebarOpen(false);
+    }
   };
 
   // Escape deselects. The selected footprint fades surrounding
@@ -273,8 +278,12 @@ export default function Browse() {
     <div className="flex flex-col h-screen overflow-hidden">
       <SiteHeader />
 
-      <div className="flex flex-1 w-full min-h-0 bg-gray-100 font-sans">
-        <div className="flex flex-col w-96 h-full bg-white border-r border-gray-200 shadow-xl z-20 relative">
+      <div className="relative flex flex-1 w-full min-h-0 bg-gray-100 font-sans">
+        <div
+          className={`absolute inset-y-0 left-0 z-40 flex h-full w-96 max-w-[85vw] flex-col border-r border-gray-200 bg-white shadow-xl transition-transform duration-200 motion-reduce:transition-none md:static md:z-auto md:w-96 md:max-w-none md:translate-x-0 ${
+            sidebarOpen ? "translate-x-0" : "-translate-x-full"
+          }`}
+        >
           {user && <ViewTabs mode={showingMine ? "mine" : "all"} onChange={handleModeChange} />}
           {showingMine && account.owners && account.owners.length > 1 && (
             <OwnerSelect owners={account.owners} value={ownerScope} onChange={setOwnerChoice} />
@@ -291,6 +300,7 @@ export default function Browse() {
               features={myCards}
               onSelect={handleSelectFeature}
               selectedFeature={selectedFeature}
+              onClose={() => setSidebarOpen(false)}
               header={myImageryHeader(mine, myCards.length)}
               headerAction={
                 <div className="flex shrink-0 items-center gap-4 text-xs font-semibold text-cyan-600">
@@ -319,18 +329,30 @@ export default function Browse() {
               features={features}
               onSelect={handleSelectFeature}
               selectedFeature={selectedFeature}
+              onClose={() => setSidebarOpen(false)}
             />
           )}
         </div>
 
         <div className="flex-1 h-full relative">
-          <div className="absolute top-4 left-4 z-30 w-full max-w-4xl">
+          <div className="absolute top-4 left-4 right-4 z-30 max-w-4xl">
             <MapFilterBar
               filters={filters}
               onChange={handleFilterChange}
               availableCollections={seenCollections}
             />
           </div>
+
+          <wa-button
+            pill
+            size="s"
+            variant="neutral"
+            appearance="filled"
+            class="absolute left-2 top-1/2 z-30 -translate-y-1/2 md:hidden"
+            onClick={() => setSidebarOpen(true)}
+          >
+            Images
+          </wa-button>
 
           <div className="absolute bottom-12 right-4 z-30">
             <MiniMap center={mapCenter} bounds={mapBounds} />

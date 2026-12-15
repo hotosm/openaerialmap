@@ -50,9 +50,10 @@ in the Python package.
 Stages run in ascending order of cost so a failure or timeout in a
 later stage never leaves a downstream service without a fresh input:
 
-1. `stats.json` (landing page) and `stats/*.json` (statistics page),
-   plus `stats/history/<date>.json`, one headline snapshot per day. The
-   counting rules are in `catalog_stats.py`.
+1. `stats.json` (landing page) and `stats/*.json` (statistics page,
+   including `monthly.json`), plus `stats/history/<date>.json`, one
+   headline snapshot per day. The counting rules are in `catalog_stats.py`.
+   The hosted unique area and monthly series take ~30 s of a run.
 2. `global-coverage.pmtiles` density grid (global-tms)
 3. `global-data.pmtiles` footprints (frontend browser)
 
@@ -87,7 +88,7 @@ top level.
 
 - `gen_coverage_vector.py`: deployed; two PMTiles archives (density +
   footprints) and the catalog stats.
-- `catalog_stats.py`: deployed; the catalog figures, from one pgSTAC query.
+- `catalog_stats.py`: deployed; the catalog figures, from two pgSTAC queries.
 - `archive/gen_density_vector.py`: Archived; density-only PMTiles.
 - `archive/gen_coverage_raster.py`: Archived; rasterised grey coverage
   PMTiles.

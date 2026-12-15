@@ -25,7 +25,9 @@ LICENSES = {
 }
 
 
-def item(iid, cid, year, km2=None, x=0, size=0.01, platform=None, **props) -> dict:
+def item(
+    iid, cid, year, km2=None, x=0, size=0.01, platform=None, visual=None, **props
+) -> dict:
     """An item on a square footprint, captured on 1 January of `year`."""
     ring = [[x, 0], [x + size, 0], [x + size, size], [x, size], [x, 0]]
     if km2 is not None:
@@ -41,21 +43,67 @@ def item(iid, cid, year, km2=None, x=0, size=0.01, platform=None, **props) -> di
         "bbox": [x, 0, x + size, size],
         "properties": {"datetime": f"{year:04}-01-01T00:00:00Z", **props},
         "links": [],
-        "assets": {},
+        "assets": {"visual": {"href": f"s3://b/{iid}.tif", **visual}} if visual else {},
     }
 
 
+def cog(width, height, size) -> dict:
+    """A visual asset recording its pixel dimensions and file size."""
+    return {"proj:shape": [height, width], "file:size": size}
+
+
 OAM, CC = "openaerialmap", "CC-BY-4.0"
-DUP = {"x": 10, "platform": "uav", "gsd": 0.03, "title": "t", "license": CC}
+DUP = {
+    "x": 10,
+    "platform": "uav",
+    "gsd": 0.03,
+    "title": "t",
+    "license": CC,
+    "visual": cog(50, 50, 3e8),
+    "created": "2024-03-01T10:00:00Z",
+}
 ITEMS = [
-    item("drone", OAM, 2020, 1, platform="UAV", gsd=0.05, license=CC),
-    # No license of its own: falls back to the collection's.
-    item("aircraft", OAM, 2021, 2, platform="aircraft", gsd=0.2),
+    item(
+        "drone",
+        OAM,
+        2020,
+        1,
+        platform="UAV",
+        gsd=0.05,
+        license=CC,
+        visual=cog(200, 100, 1e9),
+        created="2024-01-05T10:00:00Z",
+    ),
+    # No license of its own: falls back to the collection's. Records pixels only.
+    item(
+        "aircraft",
+        OAM,
+        2021,
+        2,
+        platform="aircraft",
+        gsd=0.2,
+        visual={"proj:shape": [10, 10]},
+        created="2024-01-20T10:00:00Z",
+    ),
     # Exact duplicates: two entries and two images, but the area counts once.
     *[item(f"dup-{n}", OAM, 2022, 3, **DUP) for n in (1, 2)],
     # Continent-sized with an absurd GSD: an image, but set aside from area.
-    item("continent", OAM, 2019, x=-60, size=50, gsd=4e5, license=CC),
+    # Its file is still real, so its pixels and size count.
+    item(
+        "continent",
+        OAM,
+        2019,
+        x=-60,
+        size=50,
+        gsd=4e5,
+        created="2024-03-02T10:00:00Z",
+        license=CC,
+        visual=cog(1, 1, 1e7),
+    ),
     # Year 26: an invalid date, left out of the by-year figures and capture range.
+    # No visual asset: counted as not recording pixels or size. No created
+    # date either, so it lands in the unknown month; its footprint is the
+    # drone's, so it adds no unique area.
     item("year-26", OAM, 26, 1, platform="uav", gsd=0.05, license="CC-BY-SA-4.0"),
     # Federated: three Maxar tiles of one capture are one image.
     *[
@@ -110,6 +158,15 @@ def docs(conn):
     return catalog_stats.compute(conn, NOW)
 
 
+@pytest.fixture(scope="module")
+def square_km2(conn):
+    """The true area of one 0.01 degree fixture square at the equator."""
+    (km2,) = conn.execute(
+        "SELECT ST_Area(ST_MakeEnvelope(0, 0, 0.01, 0.01, 4326)::geography) / 1e6"
+    ).fetchone()
+    return km2
+
+
 def by(rows: list[dict], field: str) -> dict:
     return {row[field]: row for row in rows}
 
@@ -129,6 +186,56 @@ def test_hosted_totals(docs):
     assert hosted["set_aside"]["area_km2"] > 10_000_000
     assert hosted["earliest_capture"].year == 2019
     assert hosted["latest_capture"].year == 2022
+
+
+def test_hosted_pixels_and_size(docs):
+    hosted = docs["index.json"]["hosted"]
+    # drone 20,000 + aircraft 100 + duplicates 2,500 (once) + continent 1
+    assert hosted["pixels"] == 22_601
+    # drone 1 GB + both duplicate copies 0.3 GB each + continent 0.01 GB
+    assert hosted["size_gb"] == 1.61
+    # year-26 has no visual asset; aircraft has no file:size
+    assert hosted["items_without"] == {"pixels": 1, "size": 2}
+    assert "pixels" not in docs["index.json"]["federated"]
+
+
+def test_hosted_unique_area(docs, square_km2):
+    """Footprints, not oam:footprint_area: drone, aircraft and year-26 share
+    the square at x=0, the duplicates the one at x=10; continent is set aside."""
+    unique = docs["index.json"]["hosted"]["unique_area_km2"]
+    approx = pytest.approx
+    assert unique["under_10cm"] == approx(2 * square_km2, rel=1e-2)
+    assert unique["10_50cm"] == approx(square_km2, rel=1e-2)
+    assert unique["over_50cm"] == unique["unknown"] == 0
+    # The classes overlap at x=0, so the total is less than their sum.
+    assert unique["total"] == approx(2 * square_km2, rel=1e-2)
+    assert "unique_area_km2" not in docs["index.json"]["federated"]
+
+
+def test_monthly(docs, square_km2):
+    monthly = docs["monthly.json"]
+    months = by(monthly["hosted"], "month")
+    assert list(months) == ["2024-01", "2024-03"]
+    jan, mar = months["2024-01"], months["2024-03"]
+    assert (jan["images"], jan["entries"], jan["area_km2"]) == (2, 2, 3.0)
+    # drone and aircraft overlap: one square of new ground
+    assert jan["unique_area_km2"] == pytest.approx(square_km2, rel=1e-2)
+    assert (jan["pixels"], jan["size_gb"]) == (20_100, 1.0)
+    # duplicates (area once) and the set-aside continent (no area)
+    assert (mar["images"], mar["entries"], mar["area_km2"]) == (3, 3, 3.0)
+    assert mar["unique_area_km2"] == pytest.approx(square_km2, rel=1e-2)
+    assert (mar["pixels"], mar["size_gb"]) == (2_501, 0.61)
+
+    unknown = monthly["hosted_unknown_month"]
+    assert (unknown["images"], unknown["unique_area_km2"]) == (1, 0)
+    # Months and the unknown bucket add up to the headline figures.
+    total = docs["index.json"]["hosted"]
+    every = [*monthly["hosted"], unknown]
+    assert sum(m["entries"] for m in every) == total["entries"]
+    assert sum(m["pixels"] for m in every) == total["pixels"]
+    assert sum(m["unique_area_km2"] for m in every) == pytest.approx(
+        total["unique_area_km2"]["total"], abs=0.02
+    )
 
 
 def test_federated_totals(docs):
@@ -174,12 +281,13 @@ def test_collections(docs):
     assert (federated[0]["images"], federated[0]["entries"]) == (1, 3)
 
 
-def test_landing(docs):
+def test_landing(docs, square_km2):
     assert catalog_stats.landing(docs) == {
         "generated_at": NOW,
         "collection": "openaerialmap",
         "items": 6,
-        "area_km2": 7,
+        "area_km2": round(2 * square_km2),  # unique
+        "area_km2_total": 7,
         "latest_capture": docs["index.json"]["hosted"]["latest_capture"],
         "catalog": {"total_items": 11, "collections": 4},
     }
@@ -202,6 +310,7 @@ def test_empty_group_is_zeroed(conn):
         docs = catalog_stats.compute(conn, NOW)
     index = docs["index.json"]
     assert index["hosted"]["entries"] == 6
+    assert index["hosted"]["pixels"] == 22_601
     assert index["federated"] == {
         "images": 0,
         "entries": 0,
