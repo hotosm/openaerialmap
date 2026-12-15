@@ -119,6 +119,13 @@ FOOTPRINT_RAW_TILE_LIMIT = 2_000_000
 
 TEST_MODE = os.getenv("TEST_MODE", "").lower() in {"true", "1", "yes"}
 
+STAGES = {s.strip() for s in os.getenv("STAGES", "stats,maps").split(",") if s.strip()}
+# Also rebuilt daily: the density grid has last-7/30-day counts.
+MAPS_MAX_AGE = timedelta(days=1)
+FINGERPRINT_KEY = "catalog-fingerprint"
+
+S3_BUCKET = os.getenv("S3_BUCKET", "oin-hotosm-prod")
+
 BBOX: tuple[float, float, float, float] = (
     (-20.0, 0.0, 10.0, 30.0)  # large test bbox
     if TEST_MODE
@@ -769,7 +776,9 @@ def _s3_client() -> Minio | None:
     )
 
 
-def upload_artifacts(artifacts: list[tuple[str, str]], prefix: str = "") -> None:
+def upload_artifacts(
+    artifacts: list[tuple[str, str]], prefix: str = "", metadata: dict | None = None
+) -> None:
     """
     Upload a list of (local_path, content_type) pairs to the OAM S3
     bucket, keying by prefix + basename. Silently no-ops if S3 creds are missing
@@ -780,7 +789,7 @@ def upload_artifacts(artifacts: list[tuple[str, str]], prefix: str = "") -> None
     if client is None:
         return
 
-    bucket = os.getenv("S3_BUCKET", "oin-hotosm-prod")
+    bucket = S3_BUCKET
     try:
         if not client.bucket_exists(bucket):
             log.error(f"Bucket {bucket} does not exist. Exiting upload.")
@@ -801,11 +810,39 @@ def upload_artifacts(artifacts: list[tuple[str, str]], prefix: str = "") -> None
                 obj_key,
                 path,
                 content_type=content_type,
-                metadata={"x-amz-acl": "public-read"},
+                metadata={"x-amz-acl": "public-read", **(metadata or {})},
             )
             log.info(f"Upload complete: s3://{bucket}/{obj_key}")
         except S3Error as e:
             log.error(f"S3 upload failed for {path}: {e}")
+
+
+def catalog_fingerprint(conn) -> str:
+    """Changes on any upload, edit or delete in FOOTPRINT_COLLECTIONS."""
+    (digest,) = conn.execute(
+        """
+        SELECT md5(string_agg(id || md5(content::text) || md5(ST_AsBinary(geometry)),
+                              ',' ORDER BY id))
+        FROM pgstac.items
+        WHERE collection = ANY(%s)
+        """,
+        [FOOTPRINT_COLLECTIONS],
+    ).fetchone()
+    return digest
+
+
+def maps_up_to_date(fingerprint: str) -> bool:
+    """Published maps were built from this catalog, less than MAPS_MAX_AGE ago."""
+    client = _s3_client()
+    if client is None:
+        return False
+    try:
+        stat = client.stat_object(S3_BUCKET, Path(OUTPUT_FOOTPRINTS_PMTILES).name)
+    except S3Error:
+        return False
+    built_from = stat.metadata.get(f"x-amz-meta-{FINGERPRINT_KEY}")
+    age = datetime.now(UTC) - stat.last_modified
+    return built_from == fingerprint and age < MAPS_MAX_AGE
 
 
 if __name__ == "__main__":
@@ -817,8 +854,17 @@ if __name__ == "__main__":
     # service without a fresh input.
 
     # --- Stage 1: stats (small JSON, landing and statistics pages) ----
-    for prefix, artifacts in write_stats().items():
-        upload_artifacts(artifacts, prefix)
+    if "stats" in STAGES:
+        for prefix, artifacts in write_stats().items():
+            upload_artifacts(artifacts, prefix)
+    if "maps" not in STAGES:
+        sys.exit(0)
+
+    with connect(PG_DSN, autocommit=True) as conn:
+        fingerprint = catalog_fingerprint(conn)
+    if maps_up_to_date(fingerprint):
+        log.info("Catalog unchanged since the published maps; skipping them.")
+        sys.exit(0)
 
     # --- Stage 2: density (small PMTiles, TMS-critical) ---------------
     if not Path(OUTPUT_DENSITY_PMTILES).exists():
@@ -834,4 +880,7 @@ if __name__ == "__main__":
         footprints_to_pmtiles()
     else:
         log.info(f"{OUTPUT_FOOTPRINTS_PMTILES} already exists, skipping footprint gen.")
-    upload_artifacts([(OUTPUT_FOOTPRINTS_PMTILES, "application/vnd.pmtiles")])
+    upload_artifacts(
+        [(OUTPUT_FOOTPRINTS_PMTILES, "application/vnd.pmtiles")],
+        metadata={FINGERPRINT_KEY: fingerprint},
+    )

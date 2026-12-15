@@ -59,6 +59,10 @@ later stage never leaves a downstream service without a fresh input:
 
 Each stage uploads to S3 before the next one begins.
 
+`STAGES` picks what a run does: `stats`, `maps`, or both (default).
+A maps run skips the rebuild if the catalog is unchanged (a hash
+stored on `global-data.pmtiles`) and the maps are less than a day old.
+
 ## Archived (`archive/`)
 
 **4. `gen_density_vector.py`** - density-only PMTiles (single `density`
