@@ -53,11 +53,21 @@ later stage never leaves a downstream service without a fresh input:
 1. `stats.json` (landing page) and `stats/*.json` (statistics page,
    including `monthly.json`), plus `stats/history/<date>.json`, one
    headline snapshot per day. The counting rules are in `catalog_stats.py`.
-   The hosted unique area and monthly series take ~30 s of a run.
+   The hosted unique area and monthly series take ~75 s of a run.
 2. `global-coverage.pmtiles` density grid (global-tms)
 3. `global-data.pmtiles` footprints (frontend browser)
 
 Each stage uploads to S3 before the next one begins.
+
+A run skips the stats, or the maps (density and footprints together),
+when their inputs are unchanged and they were already built today (UTC).
+The inputs are hashed - the items and collections they read, the two
+scripts, tylertoo's version and the zoom/bbox settings - and the hash is
+stored on the object each stage uploads last (`stats.json`,
+`global-data.pmtiles`), only if the stage's other uploads succeeded.
+A deploy that changes the scripts rebuilds both on its next run. Other
+image changes (tippecanoe, shapely, pyarrow) are not hashed and show up
+with the next daily rebuild.
 
 ## Archived (`archive/`)
 

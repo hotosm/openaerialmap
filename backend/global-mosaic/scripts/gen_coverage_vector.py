@@ -24,6 +24,8 @@ a fresh input:
   3. ``global-data.pmtiles`` footprints (frontend browser)
 """
 
+import hashlib
+import importlib.metadata
 import json
 import logging
 import math
@@ -118,6 +120,13 @@ GEOPARQUET_METADATA = {
 FOOTPRINT_RAW_TILE_LIMIT = 2_000_000
 
 TEST_MODE = os.getenv("TEST_MODE", "").lower() in {"true", "1", "yes"}
+
+# Each stage stores a hash of its inputs on its marker object, uploaded last
+# and only if the stage's other uploads succeeded. The stage is skipped while
+# that hash matches and the marker was built today (UTC).
+FINGERPRINT_KEY = "inputs-fingerprint"
+
+S3_BUCKET = os.getenv("S3_BUCKET", "oin-hotosm-prod")
 
 BBOX: tuple[float, float, float, float] = (
     (-20.0, 0.0, 10.0, 30.0)  # large test bbox
@@ -769,29 +778,35 @@ def _s3_client() -> Minio | None:
     )
 
 
-def upload_artifacts(artifacts: list[tuple[str, str]], prefix: str = "") -> None:
+def upload_artifacts(
+    artifacts: list[tuple[str, str]], prefix: str = "", metadata: dict | None = None
+) -> bool:
     """
     Upload a list of (local_path, content_type) pairs to the OAM S3
-    bucket, keying by prefix + basename. Silently no-ops if S3 creds are missing
-    (useful for local runs) or if the file doesn't exist (the caller may
-    invoke this after a failed generation step).
+    bucket, keying by prefix + basename. Logs and skips, rather than raises,
+    when S3 creds are missing (local runs), a file doesn't exist (the caller
+    may invoke this after a failed generation step) or an upload fails.
+    Returns whether every file was uploaded.
     """
     client = _s3_client()
     if client is None:
-        return
+        return False
 
-    bucket = os.getenv("S3_BUCKET", "oin-hotosm-prod")
+    bucket = S3_BUCKET
     try:
         if not client.bucket_exists(bucket):
             log.error(f"Bucket {bucket} does not exist. Exiting upload.")
-            return
+            return False
     except S3Error as e:
         log.error(f"Error checking bucket: {e}")
-        return
+        return False
+
+    uploaded = True
 
     for path, content_type in artifacts:
         if not Path(path).exists():
             log.warning(f"Skipping upload of {path}: file not found")
+            uploaded = False
             continue
         obj_key = prefix + Path(path).name
         log.info(f"Uploading {path} to s3://{bucket}/{obj_key}")
@@ -801,11 +816,53 @@ def upload_artifacts(artifacts: list[tuple[str, str]], prefix: str = "") -> None
                 obj_key,
                 path,
                 content_type=content_type,
-                metadata={"x-amz-acl": "public-read"},
+                metadata={"x-amz-acl": "public-read", **(metadata or {})},
             )
             log.info(f"Upload complete: s3://{bucket}/{obj_key}")
         except S3Error as e:
             log.error(f"S3 upload failed for {path}: {e}")
+            uploaded = False
+    return uploaded
+
+
+def inputs_fingerprint(conn, collections: list[str]) -> str:
+    """
+    Hash everything a stage's output depends on: the items and the collections
+    (content_hydrate merges a collection's base_item into its items), the code
+    of this script, catalog_stats.py and tylertoo, and the env-set tiling.
+    """
+    items, colls = conn.execute(
+        """
+        SELECT
+            (SELECT coalesce(md5(string_agg(
+                        id || md5(content::text) || md5(ST_AsBinary(geometry)),
+                        ',' ORDER BY id)), '')
+             FROM pgstac.items WHERE collection = ANY(%(c)s)),
+            (SELECT coalesce(md5(string_agg(id || md5(content::text), ',' ORDER BY id)), '')
+             FROM pgstac.collections WHERE id = ANY(%(c)s))
+        """,
+        {"c": collections},
+    ).fetchone()
+    digest = hashlib.md5(f"{items},{colls}".encode())
+    for source in (__file__, catalog_stats.__file__):
+        digest.update(Path(source).read_bytes())
+    digest.update(importlib.metadata.version("tylertoo").encode())
+    digest.update(json.dumps([ZOOM_MIN, ZOOM_MAX, BBOX]).encode())
+    return digest.hexdigest()
+
+
+def is_fresh(marker: str, fingerprint: str) -> bool:
+    """The marker was built from these inputs, today (UTC)."""
+    client = _s3_client()
+    if client is None:
+        return False
+    try:
+        stat = client.stat_object(S3_BUCKET, marker)
+    except S3Error:
+        return False
+    built_from = stat.metadata.get(f"x-amz-meta-{FINGERPRINT_KEY}")
+    built_today = stat.last_modified.astimezone(UTC).date() == datetime.now(UTC).date()
+    return built_from == fingerprint and built_today
 
 
 if __name__ == "__main__":
@@ -816,9 +873,26 @@ if __name__ == "__main__":
     # so a failure or timeout in a later stage never leaves a downstream
     # service without a fresh input.
 
+    with connect(PG_DSN, autocommit=True) as conn:
+        stats_fp = inputs_fingerprint(
+            conn, catalog_stats.HOSTED + catalog_stats.FEDERATED
+        )
+        maps_fp = inputs_fingerprint(conn, FOOTPRINT_COLLECTIONS)
+
     # --- Stage 1: stats (small JSON, landing and statistics pages) ----
-    for prefix, artifacts in write_stats().items():
-        upload_artifacts(artifacts, prefix)
+    if is_fresh(Path(OUTPUT_STATS).name, stats_fp):
+        log.info("Stats inputs unchanged today; skipping stats.")
+    else:
+        uploads = write_stats()
+        landing = uploads.pop("")
+        # Upload every prefix before checking: a failure must not stop the rest.
+        results = [upload_artifacts(a, prefix) for prefix, a in uploads.items()]
+        ok = all(results)
+        upload_artifacts(landing, metadata={FINGERPRINT_KEY: stats_fp} if ok else None)
+
+    if is_fresh(Path(OUTPUT_FOOTPRINTS_PMTILES).name, maps_fp):
+        log.info("Map inputs unchanged today; skipping density and footprints.")
+        sys.exit(0)
 
     # --- Stage 2: density (small PMTiles, TMS-critical) ---------------
     if not Path(OUTPUT_DENSITY_PMTILES).exists():
@@ -826,7 +900,7 @@ if __name__ == "__main__":
         density_to_pmtiles()
     else:
         log.info(f"{OUTPUT_DENSITY_PMTILES} already exists, skipping density gen.")
-    upload_artifacts([(OUTPUT_DENSITY_PMTILES, "application/vnd.pmtiles")])
+    density_ok = upload_artifacts([(OUTPUT_DENSITY_PMTILES, "application/vnd.pmtiles")])
 
     # --- Stage 3: footprints (larger PMTiles, powers frontend) --------
     if not Path(OUTPUT_FOOTPRINTS_PMTILES).exists():
@@ -834,4 +908,7 @@ if __name__ == "__main__":
         footprints_to_pmtiles()
     else:
         log.info(f"{OUTPUT_FOOTPRINTS_PMTILES} already exists, skipping footprint gen.")
-    upload_artifacts([(OUTPUT_FOOTPRINTS_PMTILES, "application/vnd.pmtiles")])
+    upload_artifacts(
+        [(OUTPUT_FOOTPRINTS_PMTILES, "application/vnd.pmtiles")],
+        metadata={FINGERPRINT_KEY: maps_fp} if density_ok else None,
+    )

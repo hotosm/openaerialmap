@@ -90,9 +90,12 @@ Why two files rather than one:
 The same job also publishes the catalog statistics as static JSON
 (`stats.json` for the landing page, `stats/` for the statistics page,
 see `scripts/catalog_stats.py`). The hosted unique-area union and
-monthly series take ~30 s on the full hosted catalog (22k items). If the
-stats grow heavy (e.g. adding the federated union), split them into their
-own daily job.
+monthly series take ~75 s on the full hosted catalog. Each run hashes
+the inputs of the stats and of the maps (catalog items and collections,
+the generator scripts, tylertoo and the zoom/bbox settings) and skips
+whichever is unchanged and already built that day (UTC), so most runs
+only pay for the hash. A deploy that changes the scripts rebuilds both
+on its next run.
 
 ### Consequences
 
@@ -108,6 +111,10 @@ own daily job.
   geometry and metadata into the tilers.
 - ❌ Not real-time. Newly ingested imagery only shows up after the
   next scheduled build (up to ~15 min later). Fine for a coverage map.
+- ❌ Time-relative values are rebuilt once a day: the last-7/30-day
+  filters in the maps can be up to a day behind, and dependency changes
+  in the image that the hash doesn't cover (e.g. tippecanoe) show up
+  with that daily rebuild.
 - ❌ The tiler has to drop footprints at low zoom to keep each tile
   under its size budget, so world-view
   imagery presence comes from the pre-binned `density` layer rather
