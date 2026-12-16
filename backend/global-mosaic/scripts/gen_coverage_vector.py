@@ -25,7 +25,6 @@ a fresh input:
 """
 
 import hashlib
-import importlib.metadata
 import json
 import logging
 import math
@@ -121,9 +120,7 @@ FOOTPRINT_RAW_TILE_LIMIT = 2_000_000
 
 TEST_MODE = os.getenv("TEST_MODE", "").lower() in {"true", "1", "yes"}
 
-# Each stage stores a hash of its inputs on its marker object, uploaded last
-# and only if the stage's other uploads succeeded. The stage is skipped while
-# that hash matches and the marker was built today (UTC).
+# Stored on the footprints PMTiles, the last upload of a run.
 FINGERPRINT_KEY = "inputs-fingerprint"
 
 S3_BUCKET = os.getenv("S3_BUCKET", "oin-hotosm-prod")
@@ -826,39 +823,36 @@ def upload_artifacts(
 
 
 def inputs_fingerprint(conn, collections: list[str]) -> str:
-    """
-    Hash everything a stage's output depends on: the items and the collections
-    (content_hydrate merges a collection's base_item into its items), the code
-    of this script, catalog_stats.py and tylertoo, and the env-set tiling.
-    """
+    """Hash the catalog state, the settings and the code the outputs depend on."""
+    # xmin is the transaction that last wrote a row, so the count and sum change
+    # on any insert, edit or delete, without reading every item's content.
     items, colls = conn.execute(
         """
         SELECT
-            (SELECT coalesce(md5(string_agg(
-                        id || md5(content::text) || md5(ST_AsBinary(geometry)),
-                        ',' ORDER BY id)), '')
+            (SELECT count(*) || ':' || coalesce(sum(xmin::text::bigint), 0)
              FROM pgstac.items WHERE collection = ANY(%(c)s)),
             (SELECT coalesce(md5(string_agg(id || md5(content::text), ',' ORDER BY id)), '')
              FROM pgstac.collections WHERE id = ANY(%(c)s))
         """,
         {"c": collections},
     ).fetchone()
-    digest = hashlib.md5(f"{items},{colls}".encode())
+    settings = [FOOTPRINT_COLLECTIONS, ZOOM_MIN, ZOOM_MAX, BBOX]
+    digest = hashlib.md5(json.dumps([items, colls, settings]).encode())
     for source in (__file__, catalog_stats.__file__):
         digest.update(Path(source).read_bytes())
-    digest.update(importlib.metadata.version("tylertoo").encode())
-    digest.update(json.dumps([ZOOM_MIN, ZOOM_MAX, BBOX]).encode())
     return digest.hexdigest()
 
 
-def is_fresh(marker: str, fingerprint: str) -> bool:
-    """The marker was built from these inputs, today (UTC)."""
+def is_fresh(fingerprint: str) -> bool:
+    """Whether the last complete run had these inputs and was today (UTC)."""
     client = _s3_client()
     if client is None:
         return False
+    marker = Path(OUTPUT_FOOTPRINTS_PMTILES).name
     try:
         stat = client.stat_object(S3_BUCKET, marker)
-    except S3Error:
+    except S3Error as e:
+        log.warning(f"Could not read the fingerprint on {marker}, rebuilding: {e}")
         return False
     built_from = stat.metadata.get(f"x-amz-meta-{FINGERPRINT_KEY}")
     built_today = stat.last_modified.astimezone(UTC).date() == datetime.now(UTC).date()
@@ -874,25 +868,18 @@ if __name__ == "__main__":
     # service without a fresh input.
 
     with connect(PG_DSN, autocommit=True) as conn:
-        stats_fp = inputs_fingerprint(
-            conn, catalog_stats.HOSTED + catalog_stats.FEDERATED
+        fingerprint = inputs_fingerprint(
+            conn,
+            catalog_stats.HOSTED + catalog_stats.FEDERATED + FOOTPRINT_COLLECTIONS,
         )
-        maps_fp = inputs_fingerprint(conn, FOOTPRINT_COLLECTIONS)
+    if is_fresh(fingerprint):
+        log.info("Nothing changed since today's last build; skipping.")
+        sys.exit(0)
 
     # --- Stage 1: stats (small JSON, landing and statistics pages) ----
-    if is_fresh(Path(OUTPUT_STATS).name, stats_fp):
-        log.info("Stats inputs unchanged today; skipping stats.")
-    else:
-        uploads = write_stats()
-        landing = uploads.pop("")
-        # Upload every prefix before checking: a failure must not stop the rest.
-        results = [upload_artifacts(a, prefix) for prefix, a in uploads.items()]
-        ok = all(results)
-        upload_artifacts(landing, metadata={FINGERPRINT_KEY: stats_fp} if ok else None)
-
-    if is_fresh(Path(OUTPUT_FOOTPRINTS_PMTILES).name, maps_fp):
-        log.info("Map inputs unchanged today; skipping density and footprints.")
-        sys.exit(0)
+    uploaded = True
+    for prefix, artifacts in write_stats().items():
+        uploaded &= upload_artifacts(artifacts, prefix)
 
     # --- Stage 2: density (small PMTiles, TMS-critical) ---------------
     if not Path(OUTPUT_DENSITY_PMTILES).exists():
@@ -900,7 +887,7 @@ if __name__ == "__main__":
         density_to_pmtiles()
     else:
         log.info(f"{OUTPUT_DENSITY_PMTILES} already exists, skipping density gen.")
-    density_ok = upload_artifacts([(OUTPUT_DENSITY_PMTILES, "application/vnd.pmtiles")])
+    uploaded &= upload_artifacts([(OUTPUT_DENSITY_PMTILES, "application/vnd.pmtiles")])
 
     # --- Stage 3: footprints (larger PMTiles, powers frontend) --------
     if not Path(OUTPUT_FOOTPRINTS_PMTILES).exists():
@@ -910,5 +897,6 @@ if __name__ == "__main__":
         log.info(f"{OUTPUT_FOOTPRINTS_PMTILES} already exists, skipping footprint gen.")
     upload_artifacts(
         [(OUTPUT_FOOTPRINTS_PMTILES, "application/vnd.pmtiles")],
-        metadata={FINGERPRINT_KEY: maps_fp} if density_ok else None,
+        # No fingerprint after a failed upload, so the next run tries again.
+        metadata={FINGERPRINT_KEY: fingerprint} if uploaded else None,
     )
