@@ -216,6 +216,7 @@ def test_the_page_routes_are_registered():
         "/imagery/uploads/{upload_id:str}",
         "/imagery/{item_id:str}/owner",
         "/imagery/{item_id:str}/details",
+        "/imagery/{item_id:str}/restore",
     }
 
 

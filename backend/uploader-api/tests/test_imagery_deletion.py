@@ -1,5 +1,6 @@
 """Deleting imagery from Manage: `expires` on the stored Item (ADR 0012)."""
 
+import asyncio
 import copy
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -22,6 +23,7 @@ from psycopg import AsyncConnection
 import app
 from app.auth import auth_deps, organisations
 from app.config import settings
+from app.db.models import DbUpload
 from app.imagery import routes
 from app.imagery.routes import EXPIRES_FIELD, GRACE_PERIOD_DAYS, OWNER_FIELD
 from app.main import _configure_templates, _htmx_exception_handler
@@ -137,6 +139,31 @@ async def test_an_item_that_is_not_stored_is_none(stored):
     assert await pgstac.set_expires("item-1", _WHEN, expect={}) is None
 
 
+@pytest.mark.asyncio
+async def test_clearing_removes_expires_and_the_timestamps_extension(stored):
+    await pgstac.set_expires("item-1", _WHEN, expect={})
+    before = copy.deepcopy(stored.item["assets"])
+
+    item = await pgstac.clear_expires(
+        "item-1", expect={"expires": "2026-12-23T10:00:00Z"}
+    )
+
+    assert "expires" not in item["properties"]
+    assert item["stac_extensions"] == [_OTHER_EXTENSION]
+    assert item["assets"] == before
+    assert stored.written[-1] == item
+
+
+@pytest.mark.asyncio
+async def test_a_changed_expires_refuses_the_clear(stored):
+    await pgstac.set_expires("item-1", _WHEN, expect={})
+
+    with pytest.raises(pgstac.ItemChanged):
+        await pgstac.clear_expires("item-1", expect={"expires": "2027-01-01T00:00:00Z"})
+
+    assert "expires" in stored.item["properties"]
+
+
 class _RecordingCursor:
     def __init__(self, queries: list[str]):
         self._queries = queries
@@ -183,6 +210,7 @@ async def test_the_duplicate_check_ignores_deleted_imagery(monkeypatch):
 
 _ORG = organisations.Organisation(id="org-1", name="Mappers", role="manager")
 _HTMX = {"HX-Request": "true"}
+_ADMIN = {"email": "admin@example.org", "email_verified": True}
 
 
 @pytest.fixture
@@ -232,8 +260,18 @@ def published(monkeypatch, new_upload):
             props.update(changes)
             return item
 
+        async def clear_expires(wanted, *, expect):
+            if wanted != item_id:
+                return None
+            for key, value in expect.items():
+                if props.get(key) != value:
+                    raise pgstac.ItemChanged(key)
+            del props[EXPIRES_FIELD]
+            return item
+
         monkeypatch.setattr(pgstac, "get_item", get_item)
         monkeypatch.setattr(pgstac, "set_expires", set_expires)
+        monkeypatch.setattr(pgstac, "clear_expires", clear_expires)
         monkeypatch.setattr(pgstac, "patch_properties", patch_properties)
         return item_id, props
 
@@ -246,6 +284,15 @@ def _request(headers=_HTMX):
 
 async def _delete(db, account, item_id, headers=_HTMX):
     return await routes.delete_imagery.fn(
+        item_id=item_id,
+        auth_user=account,
+        db=db,
+        request=_request(headers),
+    )
+
+
+async def _restore(db, account, item_id, headers=_HTMX):
+    return await routes.restore_imagery.fn(
         item_id=item_id,
         auth_user=account,
         db=db,
@@ -314,7 +361,9 @@ async def test_a_member_who_is_not_a_manager_cannot_delete(
 
 
 @pytest.mark.asyncio
-async def test_an_unowned_item_needs_an_admin(db, account, member_of, published):
+async def test_an_unowned_item_needs_an_admin(
+    db, account, member_of, published, admins
+):
     member_of()
     item_id, props = await published(None)
 
@@ -322,8 +371,11 @@ async def test_an_unowned_item_needs_an_admin(db, account, member_of, published)
         await _delete(db, account, item_id)
     assert err.value.status_code == status.HTTP_403_FORBIDDEN
 
-    await _delete(db, {**account, "is_admin": True}, item_id)
+    admins("admin@example.org")
+    resp = await _delete(db, {**account, **_ADMIN}, item_id)
     assert EXPIRES_FIELD in props
+    # The admin don't see the message "contar OAM team"
+    assert resp.context["restorable"] is True
 
 
 @pytest.mark.asyncio
@@ -392,10 +444,176 @@ async def test_deleting_twice_keeps_the_first_date(db, account, member_of, publi
     assert await _history(db, item_id) == []
 
 
-def test_deleted_imagery_cannot_be_restored_from_manage():
-    paths = [route.path for route in routes.imagery_router.routes]
-    assert not any(path.endswith("/restore") for path in paths)
-    assert not hasattr(routes, "restore_imagery")
+def _in(**delta) -> str:
+    return pgstac.expires_value(datetime.now(UTC) + timedelta(**delta))
+
+
+@pytest.mark.asyncio
+async def test_an_admin_restores_deleted_imagery_whoever_owns_it(
+    db, account, published, admins
+):
+    admins("admin@example.org")
+    expires = _in(days=3)
+    item_id, props = await published("hotosm|someone-else", expires=expires)
+
+    resp = await _restore(db, {**account, **_ADMIN}, item_id)
+
+    assert EXPIRES_FIELD not in props
+    assert resp.context["deletion_notice"] == "restored"
+    assert resp.headers["HX-Retarget"] == "#imagery-deletion"
+    # The manage list asks again the item when the admin is the owner too
+    assert "imagery-changed" in resp.headers["HX-Trigger"]
+    assert await _history(db, item_id) == [
+        (EXPIRES_FIELD, expires, None, account["sub"])
+    ]
+
+
+@pytest.mark.asyncio
+async def test_the_owner_cannot_restore_what_they_deleted(
+    db, account, member_of, published, admins
+):
+    admins("admin@example.org")
+    member_of()
+    expires = _in(days=3)
+    item_id, props = await published(account["sub"], expires=expires)
+
+    with pytest.raises(HTTPException) as err:
+        await _restore(db, account, item_id)
+    assert err.value.status_code == status.HTTP_403_FORBIDDEN
+    assert props[EXPIRES_FIELD] == expires
+    assert await _history(db, item_id) == []
+
+
+@pytest.mark.asyncio
+async def test_restore_without_htmx_is_refused(db, account, published, admins):
+    admins("admin@example.org")
+    item_id, props = await published(account["sub"], expires=_in(days=3))
+
+    with pytest.raises(HTTPException) as err:
+        await _restore(db, {**account, **_ADMIN}, item_id, headers={})
+    assert err.value.status_code == status.HTTP_403_FORBIDDEN
+    assert EXPIRES_FIELD in props
+
+
+@pytest.mark.asyncio
+async def test_imagery_that_is_not_deleted_has_nothing_to_restore(
+    db, account, published, admins
+):
+    admins("admin@example.org")
+    item_id, _ = await published(account["sub"])
+
+    with pytest.raises(HTTPException) as err:
+        await _restore(db, {**account, **_ADMIN}, item_id)
+    assert err.value.status_code == status.HTTP_409_CONFLICT
+    assert await _history(db, item_id) == []
+
+
+@pytest.mark.asyncio
+async def test_imagery_whose_purge_began_cannot_be_restored(
+    db, account, published, admins
+):
+    admins("admin@example.org")
+    item_id, props = await published(account["sub"], expires=_ago(minutes=1))
+    await DbUpload.mark_purge_started(db, item_id)
+
+    with pytest.raises(HTTPException) as err:
+        await _restore(db, {**account, **_ADMIN}, item_id)
+    assert err.value.status_code == status.HTTP_409_CONFLICT
+    assert EXPIRES_FIELD in props
+    assert await _history(db, item_id) == []
+
+
+@pytest.mark.asyncio
+async def test_imagery_past_its_grace_period_is_restored_until_the_purge_begins(
+    db, account, published, admins
+):
+    admins("admin@example.org")
+    item_id, props = await published(account["sub"], expires=_ago(minutes=1))
+
+    await _restore(db, {**account, **_ADMIN}, item_id)
+
+    assert EXPIRES_FIELD not in props
+
+
+@pytest.mark.asyncio
+async def test_a_restore_that_loses_to_the_purge_is_refused(
+    db, account, published, admins, monkeypatch
+):
+    admins("admin@example.org")
+    item_id, _ = await published(account["sub"], expires=_in(days=3))
+
+    async def already_purged(wanted, *, expect):
+        return None
+
+    monkeypatch.setattr(pgstac, "clear_expires", already_purged)
+
+    with pytest.raises(HTTPException) as err:
+        async with db.transaction():
+            await _restore(db, {**account, **_ADMIN}, item_id)
+    assert err.value.status_code == status.HTTP_404_NOT_FOUND
+    assert await _history(db, item_id) == []
+
+
+@pytest.mark.asyncio
+async def test_a_restore_racing_another_change_is_refused(
+    db, account, published, admins, monkeypatch
+):
+    admins("admin@example.org")
+    item_id, props = await published(account["sub"], expires=_in(days=3))
+
+    async def changed(wanted, *, expect):
+        raise pgstac.ItemChanged(EXPIRES_FIELD)
+
+    monkeypatch.setattr(pgstac, "clear_expires", changed)
+
+    with pytest.raises(HTTPException) as err:
+        async with db.transaction():
+            await _restore(db, {**account, **_ADMIN}, item_id)
+    assert err.value.status_code == status.HTTP_409_CONFLICT
+    assert await _history(db, item_id) == []
+
+
+@pytest.mark.asyncio
+async def test_imagery_marked_by_hand_without_an_upload_is_restored_too(
+    db, account, published, admins
+):
+    admins("admin@example.org")
+    item_id, props = await published(
+        account["sub"], uploaded=False, expires=_in(days=3)
+    )
+
+    await _restore(db, {**account, **_ADMIN}, item_id)
+
+    assert EXPIRES_FIELD not in props
+
+
+@pytest.mark.asyncio
+async def test_opening_the_dialog_does_not_hold_up_a_purge(db, second_db, new_upload):
+    upload = await new_upload()
+    await db.commit()
+    assert await DbUpload.purge_began(db, upload.id) is False
+
+    await asyncio.wait_for(DbUpload.mark_purge_started(second_db, upload.id), timeout=5)
+    await second_db.rollback()
+
+
+@pytest.mark.asyncio
+async def test_a_purge_waits_for_a_restore_to_finish(db, second_db, new_upload):
+    """Otherwise it could begin between the restore's check and its write."""
+    upload = await new_upload()
+    await db.commit()
+    assert await DbUpload.purge_began(db, upload.id, lock=True) is False
+
+    purge = asyncio.create_task(DbUpload.mark_purge_started(second_db, upload.id))
+    # Wait the purge to get the lock
+    await asyncio.sleep(0.2)
+    assert not purge.done(), "the purge should be waiting on the row"
+
+    await db.commit()
+    await asyncio.wait_for(purge, timeout=10)
+    assert await DbUpload.purge_began(second_db, upload.id) is True
+    # Left committed, the mark would have the purge tests finish this upload.
+    await second_db.rollback()
 
 
 @pytest.mark.asyncio
@@ -468,7 +686,9 @@ def signed_in(monkeypatch):
 def stored_item(monkeypatch):
     """One Item in a fake pgstac, uploaded here unless said otherwise."""
 
-    def _store(owner: str, *, uploaded: bool = True, **props) -> dict:
+    def _store(
+        owner: str, *, uploaded: bool = True, purging: bool = False, **props
+    ) -> dict:
         item = {
             "id": _ITEM_ID,
             "properties": {"title": "Ward 5 <ortho>", OWNER_FIELD: owner, **props},
@@ -480,8 +700,12 @@ def stored_item(monkeypatch):
         async def is_upload(db, item_id):
             return uploaded and item_id == _ITEM_ID
 
+        async def purge_began(db, item_id):
+            return purging and item_id == _ITEM_ID
+
         monkeypatch.setattr(pgstac, "get_item", get_item)
         monkeypatch.setattr(routes, "_is_upload", is_upload)
+        monkeypatch.setattr(routes, "_purge_began", purge_began)
         return item
 
     return _store
@@ -605,6 +829,111 @@ def test_imagery_past_its_grace_period_is_only_being_removed(
 
     assert "being removed for good" in resp.text
     assert "hx-post" not in resp.text
+
+
+def test_an_admin_opening_deleted_imagery_can_restore_it(
+    client, account, signed_in, admins, stored_item
+):
+    signed_in({**account, **_ADMIN})
+    admins("admin@example.org")
+    stored_item("hotosm|someone-else", expires="2999-12-23T10:00:00Z")
+
+    with client:
+        resp = client.get(f"/imagery/{_ITEM_ID}", headers=_HTMX)
+
+    assert resp.status_code == status.HTTP_200_OK
+    assert 'label="Deleted imagery"' in resp.text
+    assert "23 Dec 2999" in resp.text
+    assert f'hx-post="/imagery/{_ITEM_ID}/restore"' in resp.text
+    assert 'type="submit" variant="brand">Restore imagery' in resp.text
+    assert "You cannot undo this" not in resp.text
+
+
+def test_an_admin_can_still_restore_between_the_grace_period_and_the_purge(
+    client, account, signed_in, admins, stored_item
+):
+    signed_in({**account, **_ADMIN})
+    admins("admin@example.org")
+    stored_item("hotosm|someone-else", expires=_ago(minutes=1))
+
+    with client:
+        resp = client.get(f"/imagery/{_ITEM_ID}", headers=_HTMX)
+
+    assert f'hx-post="/imagery/{_ITEM_ID}/restore"' in resp.text
+
+
+def test_an_admin_is_not_offered_a_restore_once_the_purge_began(
+    client, account, signed_in, admins, stored_item
+):
+    signed_in({**account, **_ADMIN})
+    admins("admin@example.org")
+    stored_item("hotosm|someone-else", purging=True, expires=_ago(minutes=1))
+
+    with client:
+        resp = client.get(f"/imagery/{_ITEM_ID}", headers=_HTMX)
+
+    assert "being removed for good" in resp.text
+    assert "hx-post" not in resp.text
+
+
+def test_an_admin_sees_a_purge_that_began_early_as_being_removed(
+    client, account, signed_in, admins, stored_item
+):
+    signed_in({**account, **_ADMIN})
+    admins("admin@example.org")
+    stored_item("hotosm|someone-else", purging=True, expires="2999-12-23T10:00:00Z")
+
+    with client:
+        resp = client.get(f"/imagery/{_ITEM_ID}", headers=_HTMX)
+
+    assert "being removed for good" in resp.text
+    assert "contact the OAM team" not in resp.text
+    assert "hx-post" not in resp.text
+
+
+def test_an_admin_is_offered_the_restore_from_the_delete_dialog_too(
+    client, account, signed_in, member_of, admins, stored_item
+):
+    signed_in({**account, **_ADMIN})
+    admins("admin@example.org")
+    member_of()
+    stored_item(account["sub"], expires="2999-12-23T10:00:00Z")
+
+    with client:
+        resp = client.get(f"/imagery/{_ITEM_ID}/delete", headers=_HTMX)
+
+    assert f'hx-post="/imagery/{_ITEM_ID}/restore"' in resp.text
+    assert "You cannot undo this" not in resp.text
+
+
+def test_an_admin_cannot_open_imagery_of_others_that_is_not_deleted(
+    client, account, signed_in, member_of, admins, stored_item
+):
+    signed_in({**account, **_ADMIN})
+    admins("admin@example.org")
+    member_of()
+    stored_item("hotosm|someone-else")
+
+    with client:
+        resp = client.get(f"/imagery/{_ITEM_ID}", headers=_HTMX)
+
+    assert resp.status_code == status.HTTP_403_FORBIDDEN
+    assert "hx-post" not in resp.text
+
+
+def test_restored_imagery_says_so_and_offers_nothing_else():
+    env = Environment(loader=FileSystemLoader(APP_DIR / "templates"), autoescape=True)
+    html = env.get_template("partials/imagery_deletion.html").render(
+        item_id="x",
+        title="Ward 5",
+        removal_label="23 Dec 2026",
+        expires_label=None,
+        deletion_notice="restored",
+        support_url="",
+    )
+
+    assert "Restored." in html
+    assert "hx-post" not in html
 
 
 def test_without_a_support_url_the_dialog_still_says_who_to_ask():

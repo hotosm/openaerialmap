@@ -545,6 +545,25 @@ def test_a_link_to_imagery_opens_its_edit_dialog_over_the_list(
     assert 'hx-post="/imagery/item-1/details"' in resp.text
 
 
+def test_an_admin_following_a_link_to_deleted_imagery_can_restore_it(
+    client, account, signed_in, member_of, imagery, published, admins
+):
+    admin = {**account, "email": "admin@example.org", "email_verified": True}
+    signed_in(admin)
+    admins("admin@example.org")
+    member_of()
+    published("hotosm|someone-else", expires="2999-12-23T10:00:00Z")
+
+    # The deleted items are not listed anywhere, admin reach them by direct link
+    with client:
+        resp = client.get("/imagery/item-1")
+
+    assert resp.status_code == status.HTTP_200_OK
+    assert 'id="imagery-list"' in resp.text
+    assert _OPEN_DIALOG.search(resp.text)
+    assert 'hx-post="/imagery/item-1/restore"' in resp.text
+
+
 def test_htmx_gets_the_edit_dialog_alone(
     client, account, signed_in, member_of, published
 ):

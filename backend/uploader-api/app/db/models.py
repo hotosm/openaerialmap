@@ -397,6 +397,24 @@ class DbUpload:
             )
 
     @classmethod
+    async def purge_began(
+        cls, db: AsyncConnection, upload_id: str, *, lock: bool = False
+    ) -> bool:
+        """Return whether a purge of this upload has begun.
+
+        `lock` holds the row until the caller's transaction ends, so a purge
+        cannot begin between this answer and what the caller does with it.
+        """
+        async with db.cursor() as cur:
+            await cur.execute(
+                "SELECT purge_started_at IS NOT NULL FROM uploads WHERE id = %(id)s"
+                + (" FOR UPDATE;" if lock else ";"),
+                {"id": upload_id},
+            )
+            row = await cur.fetchone()
+        return bool(row and row[0])
+
+    @classmethod
     async def clear_purge_started(cls, db: AsyncConnection, upload_id: str) -> None:
         """Forget a purge that found its imagery no longer expired."""
         async with db.cursor() as cur:

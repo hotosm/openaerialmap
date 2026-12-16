@@ -86,9 +86,9 @@ grace period, and declare Timestamps v1.1.0 in their `stac_extensions`. OAM
 treats an Item that has `expires` as deleted. After that time, a daily
 Kubernetes CronJob purges the Item from pgstac and removes its files.
 
-The uploader database keeps no copy of the date. It records who deleted or
-purged and when (`imagery_changes`), and whether an upload was purged
-(`uploads.purged_at`).
+The uploader database keeps no copy of the date. It records who deleted,
+restored or purged and when (`imagery_changes`), and whether an upload was
+purged (`uploads.purged_at`).
 
 We do not set `unpublished`. The Item stays published until the purge, and
 after it there is no Item left to carry the field.
@@ -116,7 +116,7 @@ While an Item has `expires`:
 - My imagery in Browse leaves it out, and so do the uploader's lists and
   their counts. Its owners can do nothing with it, so there is no list of
   deleted imagery. A saved link to the Item's dialog still opens it, says
-  when the Item goes and how to ask for it back, and offers no actions.
+  when the Item goes and how to ask for it back, and offers them no actions.
 - The global TMS skips it: the mosaic search it registers with TiTiler gets
   the filter `expires IS NULL`.
 - The duplicate check at upload ignores it, so the same file can be uploaded
@@ -146,7 +146,7 @@ with a row in `uploads`. A purge:
    longer lists it, so this is how the next run finds a purge that stopped
    part-way and finishes it.
 2. Deletes the Item from pgstac, if its `expires` has still passed, so imagery
-   an admin undeleted meanwhile stays. A crash after this point leaves
+   an admin restored meanwhile stays. A crash after this point leaves
    orphaned files rather than an Item that points at missing ones.
 3. Deletes every object under the upload's own prefix, taken from
    `uploads.s3_key` and never from asset `href`s.
@@ -155,12 +155,24 @@ with a row in `uploads`. A purge:
 
 With the Compose stack, a maintainer runs the same command by hand.
 
+### Admins
+
+HOT Login has no admin role. Each tool names its own admins by email in
+`ADMIN_EMAILS`, which HOT's auth library reads, and the uploader does the
+same. An address only counts once Login has verified it, because anyone can
+sign up with someone else's. With an empty list, nobody is an admin. With
+authentication disabled for local development, the local user is one.
+
 ### Undoing a deletion
 
-Only an admin can undo a deletion, and only before the purge. The owner asks
-the OAM team through the support contact that the delete dialog shows. The
-admin panel will offer it. Until it exists, a maintainer removes `expires` and
-the Timestamps extension from the stored Item by hand.
+Only an admin can undo a deletion, and only until its purge begins. The owner
+asks the OAM team through the support contact that the delete dialog shows.
+An admin then opens the Item's dialog in the uploader, which lets them
+restore it, whoever owns it. Restoring removes `expires` and the Timestamps
+extension from the stored Item and records the change.
+
+Deleted imagery is in no list, so the admin needs the Item's link or id from
+the request. A list of deleted imagery is left for the admin panel.
 
 ### Purging before the grace period ends
 
@@ -175,8 +187,8 @@ the purge command for one upload, giving their account and a reason.
 
 ### History
 
-Every delete and purge is recorded with the account that made it, in
-the same history table as transfers (`imagery_changes`). For admin purges,
+Every delete, restore and purge is recorded with the account that made it,
+in the same history table as transfers (`imagery_changes`). For admin purges,
 the record also includes a reason.
 
 ## Consequences
@@ -198,8 +210,8 @@ There are a few costs:
 - Owners have no record of what they deleted in the UI. When one manager of
   an organisation deletes its imagery, it disappears for the others too;
   `imagery_changes` says who did it, for support to read.
-- Until the admin panel exists, undoing a deletion is a manual edit of the
-  stored Item, and the history does not record it.
+- Admins are a list of emails in each deployment's configuration, so adding
+  or removing one means redeploying the uploader.
 - The rule applies to every collection. A provider collection that set
   `expires` on live imagery would be hidden too, and we would then limit the
   rule to `openaerialmap`.

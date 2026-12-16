@@ -30,6 +30,7 @@ from app.auth.auth_deps import (
     get_optional_auth_user,
     get_user_sub,
     get_user_username,
+    is_admin,
     login_required,
     session_token,
 )
@@ -172,12 +173,6 @@ async def _organisations(
         ) from None
 
 
-def _is_admin(auth_user: object) -> bool:
-    if isinstance(auth_user, dict):
-        return bool(auth_user.get("is_admin"))
-    return bool(getattr(auth_user, "is_admin", False))
-
-
 def _expires(item: dict[str, Any]) -> datetime | None:
     """Return when a deleted Item is purged, or None if it is not deleted."""
     value = item.get("properties", {}).get(EXPIRES_FIELD)
@@ -208,6 +203,17 @@ async def _is_upload(db: AsyncConnection, item_id: str) -> bool:
     return await DbUpload.one(db, item_id) is not None
 
 
+async def _purge_began(
+    db: AsyncConnection, item_id: str, *, lock: bool = False
+) -> bool:
+    """Whether the Item's purge has begun, so it can no longer be restored."""
+    try:
+        uuid.UUID(item_id)
+    except ValueError:
+        return False
+    return await DbUpload.purge_began(db, item_id, lock=lock)
+
+
 async def _editable_item(
     item_id: str, auth_user: object, request: Request, *, deleting: bool = False
 ) -> tuple[dict[str, Any], list[organisations.Organisation]]:
@@ -222,7 +228,7 @@ async def _editable_item(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=_NOT_FOUND)
     current = item.get("properties", {}).get(OWNER_FIELD)
     allowed = organisations.can_edit(current, get_user_sub(auth_user), orgs) or (
-        deleting and current is None and _is_admin(auth_user)
+        deleting and current is None and is_admin(auth_user)
     )
     if not allowed:
         raise HTTPException(
@@ -350,9 +356,17 @@ def _details_context(item: dict[str, Any], *, deletable: bool) -> dict[str, Any]
 
 
 def _deletion_context(
-    item: dict[str, Any], *, notice: str | None = None
+    item: dict[str, Any],
+    *,
+    notice: str | None = None,
+    restorable: bool = False,
+    removing: bool = False,
 ) -> dict[str, Any]:
-    """Build what the delete dialog shows: the removal date, if any, and the button."""
+    """Build what the delete dialog shows: the removal date, if any, and the button.
+
+    `restorable` offers the restore. `removing` says a purge began before the
+    grace period ended.
+    """
     expires = _expires(item)
     now = datetime.now(UTC)
     return {
@@ -360,10 +374,25 @@ def _deletion_context(
         "title": _summary(item)["title"],
         "removal_label": _date_label(now + timedelta(days=GRACE_PERIOD_DAYS)),
         "expires_label": _date_label(expires) if expires else None,
-        "removing": expires is not None and expires <= now,
+        "removing": removing or (expires is not None and expires <= now),
         "deletion_notice": notice,
+        "restorable": restorable,
         "support_url": settings.SUPPORT_URL,
     }
+
+
+async def _deletion_context_for(
+    auth_user: object,
+    db: AsyncConnection,
+    item: dict[str, Any],
+    *,
+    notice: str | None = None,
+) -> dict[str, Any]:
+    """Build the delete dialog for the caller: an admin can restore deleted imagery."""
+    if _expires(item) is None or not is_admin(auth_user):
+        return _deletion_context(item, notice=notice)
+    began = await _purge_began(db, item["id"])
+    return _deletion_context(item, notice=notice, restorable=not began, removing=began)
 
 
 # Statuses that end an upload without published imagery.
@@ -618,9 +647,17 @@ async def edit_dialog(
     """Open the dialog to correct a published Item, over the Manage list.
 
     A saved link to deleted imagery opens to when it goes, with nothing to edit.
+    An admin can restore it from there, whoever owns it.
     """
     if auth_user is None:
         return _signed_out(request)
+    if is_admin(auth_user):
+        item = await pgstac.get_item(item_id)
+        if item is not None and _expires(item) is not None:
+            context = await _deletion_context_for(auth_user, db, item)
+            return await _answer(
+                request, auth_user, db, _Dialog(_DELETE_DIALOG, context)
+            )
     try:
         item, _ = await _editable_item(item_id, auth_user, request)
     except HTTPException as err:
@@ -685,7 +722,9 @@ async def delete_dialog(
             _DELETE_DIALOG, _dialog_problem(str(err.detail)), err.status_code
         )
     else:
-        dialog = _Dialog(_DELETE_DIALOG, _deletion_context(item))
+        dialog = _Dialog(
+            _DELETE_DIALOG, await _deletion_context_for(auth_user, db, item)
+        )
     return await _answer(request, auth_user, db, dialog)
 
 
@@ -940,10 +979,69 @@ async def delete_imagery(
         item, notice = updated, "deleted"
     return HTMXTemplate(
         template_name="partials/imagery_deletion.html",
-        context=_deletion_context(item, notice=notice),
+        context=await _deletion_context_for(auth_user, db, item, notice=notice),
         re_target="#imagery-deletion",
         re_swap="outerHTML",
         trigger_event="imagery-changed" if notice else None,
+        after="receive",
+    )
+
+
+_ADMINS_ONLY = "Only an OAM admin can restore deleted imagery."
+_NOT_DELETED = "This imagery is not deleted, so there is nothing to restore."
+_PURGE_BEGAN = (
+    "This imagery is already being removed for good, so it can no longer be restored."
+)
+
+
+@post("/{item_id:str}/restore", status_code=status.HTTP_200_OK)
+async def restore_imagery(
+    item_id: str,
+    auth_user: object,
+    db: AsyncConnection,
+    request: Request,
+) -> Template:
+    """Undo a deletion before its purge begins; only an admin can."""
+    _require_htmx(request)
+    if not is_admin(auth_user):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=_ADMINS_ONLY)
+    user_sub = get_user_sub(auth_user)
+    item = await pgstac.get_item(item_id)
+    if item is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=_NOT_FOUND)
+    if _expires(item) is None:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=_NOT_DELETED)
+    # A purge that began is finished whatever `expires` says. Locked, so one
+    # cannot begin before this request commits.
+    if await _purge_began(db, item_id, lock=True):
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=_PURGE_BEGAN)
+    expires = item["properties"][EXPIRES_FIELD]
+    # If the item fails, the record back with the request...
+    await DbImageryChange.create(
+        db,
+        DbImageryChange(
+            item_id=item_id,
+            field=EXPIRES_FIELD,
+            actor_sub=user_sub,
+            old_value=expires,
+            new_value=None,
+        ),
+    )
+    try:
+        restored = await pgstac.clear_expires(item_id, expect={EXPIRES_FIELD: expires})
+    except pgstac.ItemChanged:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail=_CHANGED_MEANWHILE
+        ) from None
+    if restored is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=_NOT_FOUND)
+    log.info("Restored %s by %s", item_id, user_sub)
+    return HTMXTemplate(
+        template_name="partials/imagery_deletion.html",
+        context=_deletion_context(restored, notice="restored"),
+        re_target="#imagery-deletion",
+        re_swap="outerHTML",
+        trigger_event="imagery-changed",
         after="receive",
     )
 
@@ -959,6 +1057,7 @@ imagery_router = Router(
         transfer_imagery,
         save_details,
         delete_imagery,
+        restore_imagery,
     ],
     dependencies={
         "db": Provide(db_conn),

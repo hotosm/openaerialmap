@@ -224,6 +224,8 @@ def create_app() -> Litestar:
         route_handlers.insert(
             0, Router(path="/", route_handlers=auth_route_handlers, dependencies=deps)
         )
+        if not settings.ADMIN_EMAILS.strip():
+            log.warning("ADMIN_EMAILS is empty, so nobody is an admin")
 
     plugins: list = [HTMXPlugin()]
     if settings.MONITORING == MonitoringTypes.SENTRY:

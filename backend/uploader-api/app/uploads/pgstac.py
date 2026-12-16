@@ -214,6 +214,25 @@ async def set_expires(
     return await _patch_item(item_id, change, expect=expect)
 
 
+async def clear_expires(
+    item_id: str, *, expect: dict[str, Any]
+) -> dict[str, Any] | None:
+    """Undo `set_expires`, so the stored Item is no longer deleted.
+
+    Returns the Item, or None if it is not stored; `ItemChanged` as for
+    `patch_properties`.
+    """
+
+    def change(item: dict[str, Any]) -> None:
+        item.get("properties", {}).pop("expires", None)
+
+        item["stac_extensions"] = [
+            e for e in item.get("stac_extensions", []) if e != TIMESTAMPS_EXTENSION
+        ]
+
+    return await _patch_item(item_id, change, expect=expect)
+
+
 async def _patch_item(
     item_id: str,
     change: Callable[[dict[str, Any]], None],
@@ -255,7 +274,7 @@ async def delete_item(item_id: str, *, expired_by: datetime | None = None) -> bo
 
     Not stored is not an error: a purge that died after this step runs again.
     With `expired_by`, the Item must still carry an `expires` at or before it;
-    `ItemChanged` otherwise, so imagery an admin undeleted meanwhile is kept.
+    `ItemChanged` otherwise, so imagery an admin restored meanwhile is kept.
     """
     async with await psycopg.AsyncConnection.connect(settings.PGSTAC_DB_URL) as conn:
         try:

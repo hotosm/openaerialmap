@@ -250,6 +250,8 @@ class Settings(BaseSettings):
     # HOT Login's API (`/api/groups`), for publishing as an organisation. Unset
     # leaves the feature off: every upload is owned by the uploading account.
     LOGIN_API_URL: str | None = None
+    # Comma-separated emails of the OAM admins. Empty = none
+    ADMIN_EMAILS: str = ""
     COOKIE_SECRET: SecretStr = SecretStr(_PLACEHOLDER_COOKIE_SECRET)
 
     MONITORING: MonitoringTypes | None = None
@@ -330,6 +332,8 @@ def get_settings() -> Settings:
     if _settings.HANKO_API_URL:
         os.environ["HANKO_API_URL"] = _settings.HANKO_API_URL
     os.environ["COOKIE_SECRET"] = _settings.COOKIE_SECRET.get_secret_value()
+    if _settings.ADMIN_EMAILS:
+        os.environ["ADMIN_EMAILS"] = _settings.ADMIN_EMAILS
     return _settings
 
 

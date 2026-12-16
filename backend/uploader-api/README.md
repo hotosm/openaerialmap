@@ -250,8 +250,10 @@ the same people who can transfer it. Imagery with no owner needs an admin.
 Only imagery uploaded here can be deleted. Deleted imagery keeps its Item,
 marked with `expires` at the end of a 30-day grace period (ADR 0012), and the
 change is recorded in `imagery_changes`. Owners cannot undo it: they ask the
-OAM team through `SUPPORT_URL`, and until the admin panel exists a maintainer
-removes `expires` and the Timestamps extension from the stored Item by hand.
+OAM team through `SUPPORT_URL`, and an admin opens `/imagery/<item id>` and
+restores it there, until its purge begins. Admins are the accounts whose
+verified email is in `ADMIN_EMAILS` (comma-separated); left empty, nobody is
+one. With `AUTH_PROVIDER=disabled`, the local user is an admin.
 Manage and My imagery leave deleted imagery out, and the anonymous uploads list
 leaves purged ones out.
 
