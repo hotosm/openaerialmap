@@ -24,6 +24,7 @@ a fresh input:
   3. ``global-data.pmtiles`` footprints (frontend browser)
 """
 
+import hashlib
 import json
 import logging
 import math
@@ -118,6 +119,11 @@ GEOPARQUET_METADATA = {
 FOOTPRINT_RAW_TILE_LIMIT = 2_000_000
 
 TEST_MODE = os.getenv("TEST_MODE", "").lower() in {"true", "1", "yes"}
+
+# Stored on the footprints PMTiles, the last upload of a run.
+FINGERPRINT_KEY = "inputs-fingerprint"
+
+S3_BUCKET = os.getenv("S3_BUCKET", "oin-hotosm-prod")
 
 BBOX: tuple[float, float, float, float] = (
     (-20.0, 0.0, 10.0, 30.0)  # large test bbox
@@ -769,29 +775,35 @@ def _s3_client() -> Minio | None:
     )
 
 
-def upload_artifacts(artifacts: list[tuple[str, str]], prefix: str = "") -> None:
+def upload_artifacts(
+    artifacts: list[tuple[str, str]], prefix: str = "", metadata: dict | None = None
+) -> bool:
     """
     Upload a list of (local_path, content_type) pairs to the OAM S3
-    bucket, keying by prefix + basename. Silently no-ops if S3 creds are missing
-    (useful for local runs) or if the file doesn't exist (the caller may
-    invoke this after a failed generation step).
+    bucket, keying by prefix + basename. Logs and skips, rather than raises,
+    when S3 creds are missing (local runs), a file doesn't exist (the caller
+    may invoke this after a failed generation step) or an upload fails.
+    Returns whether every file was uploaded.
     """
     client = _s3_client()
     if client is None:
-        return
+        return False
 
-    bucket = os.getenv("S3_BUCKET", "oin-hotosm-prod")
+    bucket = S3_BUCKET
     try:
         if not client.bucket_exists(bucket):
             log.error(f"Bucket {bucket} does not exist. Exiting upload.")
-            return
+            return False
     except S3Error as e:
         log.error(f"Error checking bucket: {e}")
-        return
+        return False
+
+    uploaded = True
 
     for path, content_type in artifacts:
         if not Path(path).exists():
             log.warning(f"Skipping upload of {path}: file not found")
+            uploaded = False
             continue
         obj_key = prefix + Path(path).name
         log.info(f"Uploading {path} to s3://{bucket}/{obj_key}")
@@ -801,11 +813,50 @@ def upload_artifacts(artifacts: list[tuple[str, str]], prefix: str = "") -> None
                 obj_key,
                 path,
                 content_type=content_type,
-                metadata={"x-amz-acl": "public-read"},
+                metadata={"x-amz-acl": "public-read", **(metadata or {})},
             )
             log.info(f"Upload complete: s3://{bucket}/{obj_key}")
         except S3Error as e:
             log.error(f"S3 upload failed for {path}: {e}")
+            uploaded = False
+    return uploaded
+
+
+def inputs_fingerprint(conn, collections: list[str]) -> str:
+    """Hash the catalog state, the settings and the code the outputs depend on."""
+    # xmin is the transaction that last wrote a row, so the count and sum change
+    # on any insert, edit or delete, without reading every item's content.
+    items, colls = conn.execute(
+        """
+        SELECT
+            (SELECT count(*) || ':' || coalesce(sum(xmin::text::bigint), 0)
+             FROM pgstac.items WHERE collection = ANY(%(c)s)),
+            (SELECT coalesce(md5(string_agg(id || md5(content::text), ',' ORDER BY id)), '')
+             FROM pgstac.collections WHERE id = ANY(%(c)s))
+        """,
+        {"c": collections},
+    ).fetchone()
+    settings = [FOOTPRINT_COLLECTIONS, ZOOM_MIN, ZOOM_MAX, BBOX]
+    digest = hashlib.md5(json.dumps([items, colls, settings]).encode())
+    for source in (__file__, catalog_stats.__file__):
+        digest.update(Path(source).read_bytes())
+    return digest.hexdigest()
+
+
+def is_fresh(fingerprint: str) -> bool:
+    """Whether the last complete run had these inputs and was today (UTC)."""
+    client = _s3_client()
+    if client is None:
+        return False
+    marker = Path(OUTPUT_FOOTPRINTS_PMTILES).name
+    try:
+        stat = client.stat_object(S3_BUCKET, marker)
+    except S3Error as e:
+        log.warning(f"Could not read the fingerprint on {marker}, rebuilding: {e}")
+        return False
+    built_from = stat.metadata.get(f"x-amz-meta-{FINGERPRINT_KEY}")
+    built_today = stat.last_modified.astimezone(UTC).date() == datetime.now(UTC).date()
+    return built_from == fingerprint and built_today
 
 
 if __name__ == "__main__":
@@ -816,9 +867,19 @@ if __name__ == "__main__":
     # so a failure or timeout in a later stage never leaves a downstream
     # service without a fresh input.
 
+    with connect(PG_DSN, autocommit=True) as conn:
+        fingerprint = inputs_fingerprint(
+            conn,
+            catalog_stats.HOSTED + catalog_stats.FEDERATED + FOOTPRINT_COLLECTIONS,
+        )
+    if is_fresh(fingerprint):
+        log.info("Nothing changed since today's last build; skipping.")
+        sys.exit(0)
+
     # --- Stage 1: stats (small JSON, landing and statistics pages) ----
+    uploaded = True
     for prefix, artifacts in write_stats().items():
-        upload_artifacts(artifacts, prefix)
+        uploaded &= upload_artifacts(artifacts, prefix)
 
     # --- Stage 2: density (small PMTiles, TMS-critical) ---------------
     if not Path(OUTPUT_DENSITY_PMTILES).exists():
@@ -826,7 +887,7 @@ if __name__ == "__main__":
         density_to_pmtiles()
     else:
         log.info(f"{OUTPUT_DENSITY_PMTILES} already exists, skipping density gen.")
-    upload_artifacts([(OUTPUT_DENSITY_PMTILES, "application/vnd.pmtiles")])
+    uploaded &= upload_artifacts([(OUTPUT_DENSITY_PMTILES, "application/vnd.pmtiles")])
 
     # --- Stage 3: footprints (larger PMTiles, powers frontend) --------
     if not Path(OUTPUT_FOOTPRINTS_PMTILES).exists():
@@ -834,4 +895,8 @@ if __name__ == "__main__":
         footprints_to_pmtiles()
     else:
         log.info(f"{OUTPUT_FOOTPRINTS_PMTILES} already exists, skipping footprint gen.")
-    upload_artifacts([(OUTPUT_FOOTPRINTS_PMTILES, "application/vnd.pmtiles")])
+    upload_artifacts(
+        [(OUTPUT_FOOTPRINTS_PMTILES, "application/vnd.pmtiles")],
+        # No fingerprint after a failed upload, so the next run tries again.
+        metadata={FINGERPRINT_KEY: fingerprint} if uploaded else None,
+    )
