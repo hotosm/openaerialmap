@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import bbox from "@turf/bbox";
 import type { ImageFeature } from "../utils/types";
 import {
@@ -76,6 +76,7 @@ type TilepackState =
 export default function ImageCard({ feature, onSelect, isSelected }: Props) {
   const [isExpanded, setIsExpanded] = useState(isSelected);
   const [copyFeedback, setCopyFeedback] = useState<string | null>(null);
+  const moreActionsId = useId();
   const [pmtilesState, setPmtilesState] = useState<TilepackState>({
     kind: "idle",
   });
@@ -339,9 +340,19 @@ export default function ImageCard({ feature, onSelect, isSelected }: Props) {
                 window.open(p.uuid!, "_blank", "noopener,noreferrer");
               }}
             >
-              Download GeoTIFF
+              <wa-icon slot="start" name="download" variant="solid" />
+              GeoTIFF
             </wa-button>
           )}
+          <wa-button
+            size="s"
+            appearance="outlined"
+            class="flex-1"
+            onClick={(e) => handleCopy(e, tmsTemplate(p), "tms")}
+          >
+            <wa-icon slot="start" name="copy" variant="regular" />
+            {copyLabel("tms", "TMS")}
+          </wa-button>
         </div>
       </div>
 
@@ -368,33 +379,37 @@ export default function ImageCard({ feature, onSelect, isSelected }: Props) {
               </button>
             </div>
             <div className="flex gap-2">
+              <wa-button size="s" appearance="outlined" class="flex-1" onClick={handleOpenId}>
+                Open iD Editor
+              </wa-button>
               <wa-button
+                id={moreActionsId}
                 size="s"
                 appearance="outlined"
-                class="flex-1"
-                onClick={(e) => handleCopy(e, tmsTemplate(p), "tms")}
+                title="More options"
+                aria-label="More options"
+                onClick={stop}
               >
-                {copyLabel("tms", "Copy TMS")}
-              </wa-button>
-              <wa-button size="s" appearance="outlined" class="flex-1" onClick={handleOpenId}>
-                Open iD
-              </wa-button>
-              <wa-button size="s" appearance="outlined" class="flex-1" onClick={handleOpenJosm}>
-                Open JOSM
+                <wa-icon name="ellipsis" variant="solid" />
               </wa-button>
             </div>
-            <div className="flex gap-2 mt-2">
-              <TilepackButton
-                format="pmtiles"
-                state={pmtilesState}
-                onGenerate={() => runTilepack("pmtiles")}
-              />
-              <TilepackButton
-                format="mbtiles"
-                state={mbtilesState}
-                onGenerate={() => runTilepack("mbtiles")}
-              />
-            </div>
+            <wa-popover for={moreActionsId} placement="bottom-end" onClick={stop}>
+              <div className="flex flex-col gap-2">
+                <wa-button size="s" appearance="outlined" class="flex-1" onClick={handleOpenJosm}>
+                  Open JOSM
+                </wa-button>
+                <TilepackButton
+                  format="pmtiles"
+                  state={pmtilesState}
+                  onGenerate={() => runTilepack("pmtiles")}
+                />
+                <TilepackButton
+                  format="mbtiles"
+                  state={mbtilesState}
+                  onGenerate={() => runTilepack("mbtiles")}
+                />
+              </div>
+            </wa-popover>
             {(pmtilesState.kind === "pending" || mbtilesState.kind === "pending") && (
               <p className="text-[11px] leading-snug text-gray-500">
                 This can take a few minutes for large images. Click the button again to check
@@ -500,7 +515,8 @@ function TilepackButton({ format, state, onGenerate }: TilepackButtonProps) {
           window.open(state.url, "_blank", "noopener,noreferrer");
         }}
       >
-        Download {label}
+        <wa-icon slot="start" name="download" variant="solid" />
+        {label}
       </wa-button>
     );
   }
@@ -544,7 +560,8 @@ function TilepackButton({ format, state, onGenerate }: TilepackButtonProps) {
         onGenerate();
       }}
     >
-      Download {label}
+      <wa-icon slot="start" name="download" variant="solid" />
+      {label}
     </wa-button>
   );
 }
