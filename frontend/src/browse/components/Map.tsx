@@ -32,7 +32,13 @@ import {
 } from "../utils/filters";
 import { transformFeature } from "../utils/format";
 import { bboxAreaKm2, getFullBbox, type BBox } from "../utils/geo";
-import { ItemBoundsCache, fetchItemBounds, getTmsUrl, thumbUrl } from "../utils/tiles";
+import {
+  ItemBoundsCache,
+  fetchItemBounds,
+  getPreviewUrl,
+  getTmsUrl,
+  thumbUrl,
+} from "../utils/tiles";
 import type { Filters, ImageFeature, RawTileProperties } from "../utils/types";
 import {
   BASEMAP_GLYPHS,
@@ -121,6 +127,12 @@ export default function OamMap({
   // Bounding the raster source cuts 404 floods from tile requests
   // outside the image extent.
   const itemBoundsRef = useRef<ItemBoundsCache>(new ItemBoundsCache());
+  // What each preview source currently shows, and the thumbnail to fall back
+  // to for items TiTiler can't render.
+  const previewSourcesRef = useRef(
+    new Map<string, { url: string; fallback: string; bbox: number[] }>(),
+  );
+  const failedPreviewsRef = useRef(new Set<string>());
   const [itemBoundsTick, setItemBoundsTick] = useState(0);
 
   useEffect(() => {
@@ -393,6 +405,20 @@ export default function OamMap({
       new maplibregl.AttributionControl({ customAttribution: OPENFREEMAP_ATTRIBUTION }),
       "bottom-right",
     );
+
+    // A preview TiTiler can't render keeps its thumbnail instead of going blank.
+    map.current.on("error", (e) => {
+      const { sourceId } = e as { sourceId?: string };
+      const preview = sourceId ? previewSourcesRef.current.get(sourceId) : undefined;
+      if (!sourceId || !preview || preview.url === preview.fallback) {
+        console.error(e.error);
+        return;
+      }
+      failedPreviewsRef.current.add(sourceId);
+      preview.url = preview.fallback;
+      const source = map.current?.getSource(sourceId) as maplibregl.ImageSource | undefined;
+      source?.updateImage({ url: preview.fallback });
+    });
 
     map.current.on("load", () => {
       setIsLoaded(true);
@@ -797,7 +823,7 @@ export default function OamMap({
     }
   }, [selectedFeature, isLoaded]);
 
-  // 6. PREVIEW MANAGEMENT (stretched thumbnails at FOOTPRINT_MIN_ZOOM+)
+  // 6. PREVIEW MANAGEMENT (reprojected previews at FOOTPRINT_MIN_ZOOM+)
   useEffect(() => {
     if (!map.current || !isLoaded) return;
     const mapInstance = map.current as MapWithTmsIds;
@@ -807,6 +833,7 @@ export default function OamMap({
     const tmsImageIds = mapInstance._tmsImageIds || new Set<string>();
     const visibleIds = new Set<string>();
     const featureThumbnails = new Map<string, string>();
+    const featureProps = new Map<string, RawTileProperties>();
     const featureDates = new Map<string, string>();
 
     // Always show the selected thumbnail below the TMS zoom threshold.
@@ -814,6 +841,12 @@ export default function OamMap({
     if (zoom >= FOOTPRINT_MIN_ZOOM && selectedId && selectedThumb && !tmsImageIds.has(selectedId)) {
       visibleIds.add(selectedId);
       featureThumbnails.set(selectedId, selectedThumb);
+      featureProps.set(selectedId, {
+        _id: selectedId,
+        collection: selectedFeature.properties.collection,
+        asset_name: selectedFeature.properties.assetName,
+        render_params: selectedFeature.properties.renderParams ?? undefined,
+      });
       featureDates.set(selectedId, selectedFeature?.properties?.acquisition_end || "");
     }
 
@@ -831,6 +864,7 @@ export default function OamMap({
           if (visibleIds.size >= MAX_PREVIEWS) continue;
           visibleIds.add(id);
           featureThumbnails.set(id, p.thumbnail);
+          featureProps.set(id, p);
           featureDates.set(id, p.acquisition_end || "");
         }
       } catch {
@@ -845,6 +879,7 @@ export default function OamMap({
       if (!visibleIds.has(id) || mapInstance.getSource(`${TMS_PREFIX}${id}`)) {
         mapInstance.removeLayer(layer.id);
         if (mapInstance.getSource(layer.id)) mapInstance.removeSource(layer.id);
+        previewSourcesRef.current.delete(layer.id);
       }
     });
 
@@ -869,9 +904,18 @@ export default function OamMap({
       );
     });
 
-    for (const { id, bbox: b } of ordered) {
+    for (const { id, bbox } of ordered) {
       const layerId = `preview-${id}`;
       try {
+        // Footprint tiles are quantised, so the bbox jitters a little between
+        // zooms. Keep the rendered one unless it really changed. Rounded once,
+        // so the rendered area and the corners match exactly.
+        const shown = previewSourcesRef.current.get(layerId);
+        const tolerance = 0.01 * Math.min(bbox[2] - bbox[0], bbox[3] - bbox[1]);
+        const b =
+          shown && bbox.every((v, i) => Math.abs(v - shown.bbox[i]) <= tolerance)
+            ? shown.bbox
+            : bbox.map((v) => Number(v.toFixed(6)));
         const coords: [[number, number], [number, number], [number, number], [number, number]] = [
           [b[0], b[3]],
           [b[2], b[3]],
@@ -879,21 +923,31 @@ export default function OamMap({
           [b[0], b[1]],
         ];
 
+        const props = featureProps.get(id);
+        const fallback = thumbUrl(featureThumbnails.get(id));
+        if (!props || !fallback) continue;
+        const url = failedPreviewsRef.current.has(layerId) ? fallback : getPreviewUrl(props, b);
+
         if (mapInstance.getLayer(layerId)) {
           const source = mapInstance.getSource(layerId) as maplibregl.ImageSource | undefined;
-          source?.setCoordinates(coords);
+          // The bbox can grow as more tiles load, so re-render along with it.
+          if (shown?.url === url) {
+            source?.setCoordinates(coords);
+          } else {
+            previewSourcesRef.current.set(layerId, { url, fallback, bbox: b });
+            source?.updateImage({ url, coordinates: coords });
+          }
           // Reapply the order after panning.
           mapInstance.moveLayer(layerId, "footprint-hover");
           continue;
         }
 
-        const proxyUrl = thumbUrl(featureThumbnails.get(id) || null);
-        if (!proxyUrl) continue;
         const opacity = selectedId ? (id === selectedId ? 1.0 : 0.3) : 0.95;
 
+        previewSourcesRef.current.set(layerId, { url, fallback, bbox: b });
         mapInstance.addSource(layerId, {
           type: "image",
-          url: proxyUrl,
+          url,
           coordinates: coords,
         });
         mapInstance.addLayer(
