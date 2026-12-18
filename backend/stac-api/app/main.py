@@ -8,13 +8,20 @@ NOTE the API docs can be found here: https://api.imagery.hotosm.org/stac/api.htm
 """
 
 import os
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from typing import Literal
 
+import orjson
 from app.settings import Settings
+from asyncpg import Connection
+from asyncpg.exceptions import InvalidParameterValueError
 from brotli_asgi import BrotliMiddleware
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.responses import ORJSONResponse
+from lark.exceptions import LarkError
 from stac_fastapi.api.app import StacApi
+from stac_fastapi.api.errors import DEFAULT_STATUS_CODES
 from stac_fastapi.api.middleware import CORSMiddleware, ProxyHeaderMiddleware
 from stac_fastapi.api.models import (
     EmptyRequest,
@@ -41,7 +48,7 @@ from stac_fastapi.extensions.core.query import QueryConformanceClasses
 from stac_fastapi.extensions.core.sort import SortConformanceClasses
 from stac_fastapi.extensions.third_party import BulkTransactionExtension
 from stac_fastapi.pgstac.core import CoreCrudClient
-from stac_fastapi.pgstac.db import close_db_connection, connect_to_db
+from stac_fastapi.pgstac.db import close_db_connection, connect_to_db, get_connection
 from stac_fastapi.pgstac.extensions import QueryExtension
 from stac_fastapi.pgstac.extensions.filter import FiltersClient
 from stac_fastapi.pgstac.transactions import BulkTransactionsClient, TransactionsClient
@@ -190,9 +197,21 @@ if "collection_search" in enabled_extensions:
 
 
 @asynccontextmanager
+async def get_stac_connection(
+    request: Request, readwrite: Literal["r", "w"] = "r"
+) -> AsyncIterator[Connection]:
+    """Keep database result decoding failures separate from request JSON errors."""
+    async with get_connection(request, readwrite) as conn:
+        try:
+            yield conn
+        except orjson.JSONDecodeError as exc:
+            raise RuntimeError("Could not decode JSON returned by pgstac") from exc
+
+
+@asynccontextmanager
 async def lifespan(app: FastAPI):
     """FastAPI Lifespan."""
-    await connect_to_db(app)
+    await connect_to_db(app, get_conn=get_stac_connection)
     yield
     await close_db_connection(app)
 
@@ -211,6 +230,13 @@ api = StacApi(
     settings=settings,
     extensions=application_extensions,
     client=CoreCrudClient(pgstac_search_model=post_request_model),
+    # Malformed GET `query`/`filter` values are client errors, not 500s.
+    exceptions={
+        **DEFAULT_STATUS_CODES,
+        orjson.JSONDecodeError: 400,
+        LarkError: 400,
+        InvalidParameterValueError: 400,
+    },
     response_class=ORJSONResponse,
     items_get_request_model=items_get_request_model,
     search_get_request_model=get_request_model,
