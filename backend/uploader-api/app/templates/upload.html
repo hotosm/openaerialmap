@@ -1,7 +1,8 @@
 {% extends "layout.html" %} {% block title %}Upload imagery - {{ app_name }}{% endblock %} {% block
 content %}
 <section class="oam-card">
-  <h1>Upload imagery</h1>
+  {% with active_tab = "upload" %}{% include "partials/contribute_tabs.html" %}{% endwith %}
+  <h1 class="oam-visually-hidden">Upload imagery</h1>
 
   {% if auth_enabled and not logged_in %}
   <wa-callout variant="info">
@@ -38,6 +39,18 @@ content %}
 
     <div id="file-picker" class="oam-source__panel">
       <input type="file" id="file-input" accept=".tif,.tiff" />
+      <wa-callout id="optimise-hint" class="oam-optimise-hint" variant="brand" hidden>
+        <p>
+          <strong>This file is <span id="optimise-hint-size"></span>.</strong>
+          If it is a color photo (drone, aircraft or satellite), optimizing it first
+          often makes it many times smaller, so it uploads and publishes faster. Not for
+          elevation or multispectral files.
+        </p>
+        <!-- Separate page: it needs its own security headers. -->
+        <wa-button href="/optimize" target="_blank" size="small" variant="brand">
+          Optimize before uploading
+        </wa-button>
+      </wa-callout>
     </div>
 
     <div id="url-picker" class="oam-source__panel" hidden>
@@ -164,13 +177,29 @@ content %}
       </wa-select>
     </wa-details>
 
+    <!-- Only for members of an organisation; the upload checks the choice again. -->
+    {% if organisations %}
+    <wa-select
+      id="owner"
+      name="owner"
+      label="Publish as"
+      value=""
+      hint="Who owns the imagery once it is published. Choosing an organisation lets it manage the imagery; you are still recorded as the uploader."
+    >
+      <wa-option value="">Yourself{% if username %} ({{ username }}){% endif %}</wa-option>
+      {% for org in organisations %}
+      <wa-option value="{{ org.owner_id }}">{{ org.name }}</wa-option>
+      {% endfor %}
+    </wa-select>
+    {% endif %}
+
     <!-- Hint slot, not the attribute: it needs a link, which a tooltip would hide. -->
     <wa-checkbox id="anonymous" name="anonymous">
       Upload anonymously
       <div slot="hint">
         If you select this, your account is not recorded against the imagery and no contact
         details are published with it.
-        It is tracked under “Anonymous uploads” below instead of “Your uploads”, and only
+        It is tracked under “Anonymous uploads” below instead of in Manage, and only
         by this browser. {% if support_url %}Ask through a
         <a href="{{ support_url }}" target="_blank" rel="noreferrer">
           tech request</a
@@ -214,18 +243,6 @@ content %}
   </p>
   <div id="anon-uploads-list"><wa-spinner></wa-spinner></div>
 </section>
-
-{% if not auth_enabled or logged_in %}
-<section class="oam-card">
-  <h2>Your uploads</h2>
-  <p class="oam-muted">
-    A published image is viewable straight away. The map and browser show it after the
-    global mosaic next rebuilds, which it does every 15 minutes.
-  </p>
-  <div id="uploads-list" hx-get="/uploads" hx-trigger="load, every 5s" hx-swap="innerHTML">
-    <wa-spinner></wa-spinner>
-  </div>
-</section>
-{% endif %} {% endblock %} {% block extra_body %}
+{% endblock %} {% block extra_body %}
 <script src="/static/js/uploader.js"></script>
 {% endblock %}

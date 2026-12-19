@@ -10,6 +10,7 @@ import {
 } from "../utils/constants";
 import { formatDate, formatPlatform, formatSensor } from "../utils/format";
 import { triggerTilepack, type TilepackFormat } from "../utils/tilepack";
+import { DEFAULT_MAX_ZOOM, fetchItemMaxZoom } from "../utils/tiles";
 
 interface Props {
   feature: ImageFeature;
@@ -187,16 +188,19 @@ export default function ImageCard({ feature, onSelect, isSelected }: Props) {
 
   // JOSM Remote Control: `url` must be a plain template (no `tms[22]:` prefix,
   // see #336) and the last parameter. `bounds` (minlat,minlon,maxlat,maxlon)
-  // stops JOSM requesting tiles outside the footprint.
+  // stops JOSM requesting tiles outside the footprint. `max_zoom` is the item's
+  // own TileJSON `maxzoom`, so JOSM neither stops short of the image's native
+  // detail nor over-zooms past it; it falls back to 22 if that can't be read.
   const handleOpenJosm = async (e: React.MouseEvent) => {
     e.stopPropagation();
     const url = tmsTemplate(p);
     const title = `OAM - ${p.title || p.id}`;
     const [left, bottom, right, top] = bbox(feature);
+    const maxZoom = (await fetchItemMaxZoom(p.id, p.collection, p.assetName)) ?? DEFAULT_MAX_ZOOM;
     const josm = "http://127.0.0.1:8111";
     const zoomUrl = `${josm}/zoom?left=${left}&right=${right}&top=${top}&bottom=${bottom}`;
     const imageryUrl =
-      `${josm}/imagery?type=tms&max_zoom=22&bounds=${bottom},${left},${top},${right}` +
+      `${josm}/imagery?type=tms&max_zoom=${maxZoom}&bounds=${bottom},${left},${top},${right}` +
       `&title=${encodeURIComponent(title)}&url=${encodeURIComponent(url)}`;
     try {
       await fetch(zoomUrl);
@@ -293,11 +297,21 @@ export default function ImageCard({ feature, onSelect, isSelected }: Props) {
           <span className="truncate max-w-[130px]" title={p.provider}>
             {p.provider}
           </span>
-          <span
-            className="ml-auto shrink-0 px-2 py-0.5 rounded-full border border-gray-200 bg-gray-50 text-[10px] font-medium tracking-wide text-gray-600 uppercase"
-            title={`STAC source: ${p.collection}`}
-          >
-            {collectionLabel(p.collection)}
+          <span className="ml-auto flex items-center gap-1 shrink-0">
+            {p.ownerName && (
+              <span
+                className="px-2 py-0.5 rounded-full border border-amber-200 bg-amber-50 text-[10px] font-medium text-amber-800"
+                title="Owner"
+              >
+                {p.ownerName}
+              </span>
+            )}
+            <span
+              className="px-2 py-0.5 rounded-full border border-gray-200 bg-gray-50 text-[10px] font-medium tracking-wide text-gray-600 uppercase"
+              title={`STAC source: ${p.collection}`}
+            >
+              {collectionLabel(p.collection)}
+            </span>
           </span>
         </div>
 
