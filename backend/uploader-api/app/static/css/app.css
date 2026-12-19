@@ -501,9 +501,14 @@ hotosm-auth {
   --width: 34rem;
 }
 
-/* A save or transfer notice sits above the form it answers, not against it. */
 .oam-dialog wa-callout {
   margin-bottom: 1rem;
+}
+
+/* Smaller help under the fields, so the details form fits a laptop screen. */
+.oam-dialog :is(wa-input, wa-select)::part(hint),
+.oam-dialog .oam-form .oam-muted {
+  font-size: var(--oam-text-x-small);
 }
 
 .oam-dialog-facts {
@@ -579,9 +584,23 @@ hotosm-auth {
   font-weight: var(--hot-font-weight-semibold);
 }
 
+/* Grey and turning, not red: a red ring next to a step reads as a failure. */
 .oam-steps li.oam-steps__current::before {
-  border-color: var(--oam-red);
   border-width: 0.1875rem;
+  border-top-color: var(--oam-grey-500);
+  animation: oam-turn 0.9s linear infinite;
+}
+
+@keyframes oam-turn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .oam-steps li.oam-steps__current::before {
+    animation: none;
+  }
 }
 
 .oam-steps__todo {
@@ -671,6 +690,10 @@ hotosm-auth {
 /* A cell's lines read as one block; paragraph margins would space them apart. */
 .oam-imagery-list td > p {
   margin: 0;
+}
+
+.oam-imagery-list td > .oam-muted {
+  font-size: var(--oam-text-x-small);
 }
 
 /* Where the failures listed end, and the way to the rest. */

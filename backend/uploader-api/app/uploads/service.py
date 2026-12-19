@@ -49,7 +49,7 @@ async def _require_quota(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             detail=(
                 f"{active} {'anonymous ' if anonymous else ''}uploads are in "
-                f"progress (max {limit}); wait for one to finish."
+                f"progress (max {limit}). Wait for one to finish."
             ),
         )
     return user_sub

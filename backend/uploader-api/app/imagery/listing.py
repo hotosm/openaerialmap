@@ -90,12 +90,12 @@ class Step:
     state: str
 
 
-# The pipeline reports more statuses than a contributor needs to tell apart.
-# Processing is set once the file is in and queued, so it starts the checks.
+# Fewer steps than pipeline statuses, each with a dialog label and a list title.
 _STEPS = (
-    ("Upload the file", {UploadStatus.INITIATED}),
+    ("Upload the file", "Uploading", {UploadStatus.INITIATED}),
     (
         "Check the imagery",
+        "Checking",
         {
             UploadStatus.PROCESSING,
             UploadStatus.FETCHING,
@@ -103,9 +103,22 @@ _STEPS = (
             UploadStatus.VALIDATING,
         },
     ),
-    ("Convert", {UploadStatus.CONVERTING, UploadStatus.UPLOADING}),
-    ("Publish", {UploadStatus.REGISTERING}),
+    # UPLOADING is the pipeline storing the converted file, not the user's upload.
+    ("Convert", "Converting", {UploadStatus.CONVERTING, UploadStatus.UPLOADING}),
+    ("Publish", "Publishing", {UploadStatus.REGISTERING}),
 )
+
+
+def _step_index(status: str | None) -> int | None:
+    return next(
+        (i for i, (_, _, statuses) in enumerate(_STEPS) if status in statuses), None
+    )
+
+
+def status_title(status: str | None) -> str | None:
+    """Name the step an upload is at, or return the status when it has none."""
+    current = _step_index(status)
+    return status if current is None else _STEPS[current][1]
 
 
 def upload_steps(status: str | None) -> list[Step] | None:
@@ -114,13 +127,11 @@ def upload_steps(status: str | None) -> list[Step] | None:
     A failure overwrites the status it failed in, so there is no step to mark.
     """
     if status == UploadStatus.SUCCEEDED:
-        return [Step(label, "done") for label, _ in _STEPS]
-    current = next(
-        (i for i, (_, statuses) in enumerate(_STEPS) if status in statuses), None
-    )
+        return [Step(label, "done") for label, _, _ in _STEPS]
+    current = _step_index(status)
     if current is None:
         return None
     return [
         Step(label, "done" if i < current else "current" if i == current else "todo")
-        for i, (label, _) in enumerate(_STEPS)
+        for i, (label, _, _) in enumerate(_STEPS)
     ]

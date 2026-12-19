@@ -195,7 +195,7 @@ def _failure_detail(workflow_status: dict) -> str | None:
         if not message or message.startswith(_UNHELPFUL_PREFIXES):
             return None
         parts = [message]
-    detail = "; ".join(sorted(parts))
+    detail = ". ".join(sorted(part.rstrip(".") for part in parts))
     if len(detail) > _MAX_DETAIL_CHARS:
         detail = detail[: _MAX_DETAIL_CHARS - 1].rstrip() + "\u2026"
     return detail
