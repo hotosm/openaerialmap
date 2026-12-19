@@ -13,6 +13,7 @@ import pytest_asyncio
 from psycopg import AsyncConnection
 from psycopg_pool import AsyncConnectionPool
 
+from app.auth import auth_deps
 from app.db.models import DbUpload, DbUser
 
 # Same vars the app reads, so the compose stack needs no extra setup.
@@ -98,3 +99,13 @@ def new_upload(db):
         )
 
     return _create
+
+
+@pytest.fixture
+def admins(monkeypatch):
+    """Name the admins' emails, as ADMIN_EMAILS does."""
+
+    def _set(*emails: str) -> None:
+        monkeypatch.setattr(auth_deps, "_admin_emails", lambda: list(emails))
+
+    return _set

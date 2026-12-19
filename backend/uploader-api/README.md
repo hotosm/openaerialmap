@@ -243,6 +243,37 @@ inserted before the write, so a refused write leaves no rows and a failed
 insert leaves the Item as it was. As with transfers, a post without the
 `HX-Request` header is refused.
 
+## Deleting and purging imagery
+
+Manage deletes imagery in a dialog, through `/imagery/{item_id}/delete`, for
+the same people who can transfer it. Imagery with no owner needs an admin.
+Only imagery uploaded here can be deleted. Deleted imagery keeps its Item,
+marked with `expires` at the end of a 30-day grace period (ADR 0012), and the
+change is recorded in `imagery_changes`. Owners cannot undo it: they ask the
+OAM team through `SUPPORT_URL`, and an admin opens `/imagery/<item id>` and
+restores it there, until its purge begins. Admins are the accounts whose
+verified email is in `ADMIN_EMAILS` (comma-separated); left empty, nobody is
+one. With `AUTH_PROVIDER=disabled`, the local user is an admin.
+Manage and My imagery leave deleted imagery out, and the anonymous uploads list
+leaves purged ones out.
+
+A purge then removes the Item from pgstac and every file under the upload's
+own folder, and records it on the upload row.
+
+```bash
+# What the chart's daily CronJob runs: everything whose grace period ended.
+python -m app.imagery.purge expired
+
+# An admin purge of one upload, before its grace period ends.
+UPLOAD_ID=<upload id> PURGED_BY='hotosm|<admin sub>' PURGE_REASON='<why>' \
+  python -m app.imagery.purge upload
+```
+
+With the Compose stack there is no CronJob, so run it by hand:
+`docker compose exec uploader-api python -m app.imagery.purge expired`.
+The daily run also finishes any purge that stopped part-way, such as one the
+bucket refused; running `upload` again does the same for one upload.
+
 ## Integrating an external system
 
 A partner can prefill the upload form without exchanging API tokens: send the

@@ -70,6 +70,17 @@
     {% endif %}
     <div id="imagery-details-result"></div>
     <div class="oam-actions">
+      <!-- Before Transfer, whose margin keeps both on the left. -->
+      {% if deletable %}
+      <wa-button
+        appearance="plain"
+        variant="danger"
+        hx-get="/imagery/{{ item_id | urlencode }}/delete"
+        hx-target="#imagery-dialog"
+        hx-swap="innerHTML"
+        >Delete</wa-button
+      >
+      {% endif %}
       <wa-button
         appearance="plain"
         class="oam-actions__start"

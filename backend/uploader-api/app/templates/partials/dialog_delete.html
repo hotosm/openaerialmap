@@ -1,0 +1,13 @@
+<wa-dialog
+  open
+  label="{{ 'Deleted imagery' if expires_label else 'Delete imagery' }}"
+  class="oam-dialog"
+  hx-on:wa-after-hide="if (event.target === this) this.remove()"
+>
+  {% if dialog_problem %}
+  <wa-callout variant="{{ dialog_problem_variant }}">
+    <span>{{ dialog_problem }}</span>
+  </wa-callout>
+  <wa-button slot="footer" appearance="outlined" data-dialog="close">Close</wa-button>
+  {% else %} {% include "partials/imagery_deletion.html" %} {% endif %}
+</wa-dialog>
