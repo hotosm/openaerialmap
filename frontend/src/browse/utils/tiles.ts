@@ -75,6 +75,46 @@ export class ItemBoundsCache {
   }
 }
 
+// TileJSON of one item. titiler-pgstac 3.0 dropped the item `/bounds` route;
+// tilejson.json carries the WGS84 [minx, miny, maxx, maxy] under `bounds` and
+// the zoom range the item's resolution supports under `minzoom` / `maxzoom`.
+function itemTileJsonUrl(
+  itemId: string,
+  collection: string | undefined,
+  assetName: string | undefined,
+): string {
+  const asset = assetName || "visual";
+  return (
+    `${STAC_TITILER_URL}/collections/${collection || COLLECTION_ID}/items/${itemId}` +
+    `/WebMercatorQuad/tilejson.json?assets=${asset}`
+  );
+}
+
+// Zoom cap used when an item's own `maxzoom` cannot be read.
+export const DEFAULT_MAX_ZOOM = 22;
+
+// Highest zoom level an item has native detail for, read from its TileJSON.
+// Resolves to `null` (never rejects) when the request fails, times out or the
+// value is not a sensible zoom level, so callers can fall back to a default.
+export async function fetchItemMaxZoom(
+  itemId: string,
+  collection: string | undefined,
+  assetName: string | undefined,
+): Promise<number | null> {
+  try {
+    const res = await fetch(itemTileJsonUrl(itemId, collection, assetName), {
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!res.ok) return null;
+    const maxzoom: unknown = (await res.json())?.maxzoom;
+    return typeof maxzoom === "number" && Number.isInteger(maxzoom) && maxzoom > 0 && maxzoom <= 30
+      ? maxzoom
+      : null;
+  } catch {
+    return null;
+  }
+}
+
 export function fetchItemBounds(
   cache: ItemBoundsCache,
   itemId: string,
@@ -86,12 +126,7 @@ export function fetchItemBounds(
   const existing = cache.get(itemId);
   if (existing !== undefined && cache.isFresh(existing)) return;
   cache.set(itemId, "fetching");
-  const asset = assetName || "visual";
-  // titiler-pgstac 3.0 dropped the item `/bounds` route; tilejson.json carries
-  // the same WGS84 [minx, miny, maxx, maxy] under `bounds`.
-  const url =
-    `${STAC_TITILER_URL}/collections/${collection || COLLECTION_ID}/items/${itemId}` +
-    `/WebMercatorQuad/tilejson.json?assets=${asset}`;
+  const url = itemTileJsonUrl(itemId, collection, assetName);
   fetch(url)
     .then((r) => (r.ok ? r.json() : null))
     .then((data) => {
