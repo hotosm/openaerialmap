@@ -56,11 +56,10 @@ from app.uploads.schemas import MAX_METADATA_VALUE_LENGTH
 log = logging.getLogger(__name__)
 
 OWNER_FIELD = "oam:owner_id"
-_CHANGED_MEANWHILE = (
-    "This imagery changed meanwhile. Close this dialog and open it again to see "
-    "the latest values."
-)
 _NOT_FOUND = "No published imagery has that id."
+# Refusals the dialog cannot fix, so it closes and a toast says why.
+_NOT_FOR_THE_DIALOG = frozenset({status.HTTP_403_FORBIDDEN, status.HTTP_404_NOT_FOUND})
+_MAP_FOLLOWS = "The map follows when the global mosaic next rebuilds."
 
 
 class TransferForm(BaseModel):
@@ -115,23 +114,22 @@ _INVALID = {
         f"Name the sensor in up to {MAX_METADATA_VALUE_LENGTH} characters. Once "
         "set, it cannot be left empty."
     ),
-    "license": "Choose a licence from the list.",
+    "license": "Choose a license from the list.",
 }
 
-# What to tell the user when a licence change is refused.
 _LICENCE_REFUSED = {
     LicenceNotOffered: (
-        "OpenAerialMap does not offer that licence. Choose CC-BY 4.0, "
+        "OpenAerialMap does not offer that license. Choose CC-BY 4.0, "
         "CC BY-NC 4.0 or CC BY-SA 4.0."
     ),
     LicenceMoreRestrictive: (
-        "People already use this imagery under its current licence, so it can "
-        "only change to a less restrictive one. Keep the current licence or "
+        "People already use this imagery under its current license, so it can "
+        "only change to a less restrictive one. Keep the current license or "
         "choose one that allows more."
     ),
     LicenceNotChangeable: (
-        "This imagery is under a licence OpenAerialMap cannot change. Leave "
-        "the licence as it is."
+        "This imagery is under a license OpenAerialMap cannot change. Leave "
+        "the license as it is."
     ),
 }
 
@@ -166,6 +164,29 @@ async def _organisations(
         ) from None
 
 
+async def _catalogue_item(item_id: str) -> dict[str, Any] | None:
+    """Read an Item from pgstac, refusing with a 503 when it does not answer."""
+    try:
+        return await pgstac.get_item(item_id)
+    except psycopg.Error:
+        log.warning("Could not read %s from pgstac", item_id, exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="The catalogue is not answering. Try again in a moment.",
+        ) from None
+
+
+def _listed_for(
+    item: dict[str, Any], user_sub: str, orgs: list[organisations.Organisation]
+) -> bool:
+    """Whether Manage lists the Item for the caller, as its query does."""
+    props = item.get("properties", {})
+    owner = props.get(OWNER_FIELD)
+    if owner is None:
+        return props.get("oam:uploader_id") == user_sub
+    return owner in {user_sub, *(org.owner_id for org in orgs)}
+
+
 async def _editable_item(
     item_id: str, auth_user: object, request: Request
 ) -> tuple[dict[str, Any], list[organisations.Organisation]]:
@@ -174,7 +195,7 @@ async def _editable_item(
     The caller must own the Item, or manage the organisation that does.
     """
     orgs = await _organisations(auth_user, request)
-    item = await pgstac.get_item(item_id)
+    item = await _catalogue_item(item_id)
     if item is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=_NOT_FOUND)
     current = item.get("properties", {}).get(OWNER_FIELD)
@@ -218,16 +239,11 @@ def _owner_context(
     item: dict[str, Any],
     auth_user: object,
     orgs: list[organisations.Organisation],
-    *,
-    moved_to: str | None = None,
 ) -> dict[str, Any]:
     """Build what the owner form shows: who owns the Item and who else could."""
     user_sub = get_user_sub(auth_user)
     current = item.get("properties", {}).get(OWNER_FIELD)
-    # Handing imagery to an organisation the caller only belongs to ends
-    # their say over it, so the form goes with it.
-    can_edit = organisations.can_edit(current, user_sub, orgs)
-    owners = [
+    choices = [
         {"id": user_sub, "name": f"Yourself ({get_user_username(auth_user)})"},
         *({"id": org.owner_id, "name": org.name} for org in orgs),
     ]
@@ -236,9 +252,7 @@ def _owner_context(
         "title": _summary(item)["title"],
         "owner_id": current or "",
         "owner_name": _owner_name(current, user_sub, orgs),
-        "can_edit": can_edit,
-        "choices": [o for o in owners if o["id"] != current] if can_edit else [],
-        "moved_to": moved_to,
+        "choices": choices,
     }
 
 
@@ -257,7 +271,12 @@ def _date(value: str | None) -> str | None:
 def _summary(item: dict[str, Any]) -> dict[str, Any]:
     """Describe the imagery for its page: a preview and a few facts."""
     props = item.get("properties", {})
-    captured = _date(props.get("datetime") or props.get("start_datetime"))
+    # Browse dates a range by its end, so Manage does too.
+    captured = _date(
+        props.get("datetime")
+        or props.get("end_datetime")
+        or props.get("start_datetime")
+    )
     gsd = props.get("gsd")
     # Only our pipeline promises a list of objects here.
     providers = props.get("providers")
@@ -275,7 +294,7 @@ def _summary(item: dict[str, Any]) -> dict[str, Any]:
                     f"{gsd:.2f} m" if isinstance(gsd, int | float) else None,
                 ),
                 ("Provider", provider),
-                ("Licence", props.get("license")),
+                ("License", props.get("license")),
             )
             if value
         ],
@@ -302,6 +321,30 @@ def _details_context(item: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _closing(message: str, variant: str, status_code: int) -> Template:
+    """Close the dialog and say what happened in a toast, as the list reloads."""
+    return HTMXTemplate(
+        template_name="partials/imagery_notice.html",
+        context={"message": message, "variant": variant},
+        re_target="#imagery-notice",
+        re_swap="beforeend",
+        trigger_event="imagery-changed",
+        after="receive",
+        status_code=status_code,
+    )
+
+
+def _done(message: str) -> Template:
+    return _closing(message, "success", status.HTTP_200_OK)
+
+
+def _left_the_dialog(err: HTTPException) -> Template:
+    """Answer a refusal the dialog cannot fix, or raise it for the form to show."""
+    if err.status_code not in _NOT_FOR_THE_DIALOG:
+        raise err
+    return _closing(str(err.detail), "danger", err.status_code)
+
+
 # Statuses that end an upload without published imagery.
 _FAILED = frozenset({UploadStatus.FAILED, UploadStatus.ERROR})
 _CATALOGUE_DOWN = (
@@ -317,7 +360,7 @@ def _upload_row(upload: DbUpload) -> dict[str, Any]:
         "published": False,
         "title": upload.title or upload.filename,
         "filename": upload.filename,
-        "status": upload.status,
+        "status": listing.status_title(upload.status),
         "failed": upload.status in _FAILED,
         "pending": upload.status not in TERMINAL_STATUSES,
         "when": _date_label(upload.created_at) if upload.created_at else None,
@@ -330,7 +373,7 @@ def _item_row(
     item: dict[str, Any],
     user_sub: str,
     orgs: list[organisations.Organisation],
-    filenames: dict[str, str],
+    filenames: dict[str, str | None],
 ) -> dict[str, Any]:
     """Describe published imagery for the list, and whether the caller may edit it."""
     props = item.get("properties", {})
@@ -343,6 +386,8 @@ def _item_row(
         "thumbnail": summary["thumbnail"],
         "captured": dict(summary["facts"]).get("Captured"),
         "filename": filenames.get(item["id"]),
+        # Ingested Items never went through an upload, so have no steps to show.
+        "has_upload": item["id"] in filenames,
         "pending": False,
         "when": _date(props.get("created")),
         # The caller's own imagery needs no name, nor does imagery nobody owns.
@@ -586,26 +631,66 @@ async def transfer_dialog(
     return await _answer(request, auth_user, db, dialog)
 
 
-async def _own_upload(
+async def _visible_upload(
     db: AsyncConnection, upload_id: str, user_sub: str
 ) -> DbUpload | None:
-    """Fetch the caller's upload, or None for an id that is not one of theirs."""
+    """Fetch the caller's upload or a published one, or None for any other id."""
     try:
         upload_id = str(uuid.UUID(upload_id))
     except ValueError:
         # The column is a uuid, so anything else would fail the query.
         return None
-    return await DbUpload.get_owned(db, upload_id, user_sub)
+    return await DbUpload.get_visible(db, upload_id, user_sub)
 
 
-def _upload_context(upload: DbUpload) -> dict[str, Any]:
+async def _published_dialog(
+    upload: DbUpload, auth_user: object, request: Request
+) -> _Dialog:
+    """Show a published upload to whoever Manage lists its Item for, as titled now."""
+    user_sub = get_user_sub(auth_user)
+    mine = upload.user_sub == user_sub
+    try:
+        orgs = await _organisations(auth_user, request)
+        item = await _catalogue_item(upload.id)
+    except HTTPException as err:
+        if not mine:
+            return _Dialog(
+                _UPLOAD_DIALOG, _dialog_problem(str(err.detail)), err.status_code
+            )
+        return _Dialog(_UPLOAD_DIALOG, _upload_context(upload))
+    if item is None:
+        # Taken out of the catalogue since, so only its uploader may look.
+        if not mine:
+            return _Dialog(
+                _UPLOAD_DIALOG, _dialog_problem(_NO_UPLOAD), status.HTTP_404_NOT_FOUND
+            )
+        return _Dialog(_UPLOAD_DIALOG, _upload_context(upload))
+    if not mine and not _listed_for(item, user_sub, orgs):
+        return _Dialog(
+            _UPLOAD_DIALOG, _dialog_problem(_NO_UPLOAD), status.HTTP_404_NOT_FOUND
+        )
+    return _Dialog(_UPLOAD_DIALOG, _upload_context(upload, _summary(item)["title"]))
+
+
+def _moment(when: datetime | None) -> str | None:
+    if when is None:
+        return None
+    when = when.astimezone(UTC)
+    return f"{_date_label(when)}, {when:%H:%M} UTC"
+
+
+def _upload_context(upload: DbUpload, title: str | None = None) -> dict[str, Any]:
     """Build what the upload dialog shows: the row, how far it got, and when."""
-    created = upload.created_at.astimezone(UTC) if upload.created_at else None
+    row = _upload_row(upload)
+    if title:
+        row["title"] = title
+    ended = upload.status in TERMINAL_STATUSES
     return {
-        "upload": _upload_row(upload),
+        "upload": row,
         "steps": listing.upload_steps(upload.status),
-        "succeeded": upload.status == UploadStatus.SUCCEEDED,
-        "started": f"{_date_label(created)}, {created:%H:%M} UTC" if created else None,
+        "started": _moment(upload.created_at),
+        # Nothing writes to an upload once it ends, so its last write is the end.
+        "finished": _moment(upload.updated_at) if ended else None,
     }
 
 
@@ -617,17 +702,89 @@ def _upload_context(upload: DbUpload) -> dict[str, Any]:
 async def upload_dialog(
     upload_id: str, auth_user: object | None, db: AsyncConnection, request: Request
 ) -> Response:
-    """Open the dialog that follows one of the caller's unpublished uploads."""
+    """Open the dialog that follows an upload."""
     if auth_user is None:
         return _signed_out(request)
-    upload = await _own_upload(db, upload_id, get_user_sub(auth_user))
+    upload = await _visible_upload(db, upload_id, get_user_sub(auth_user))
     if upload is None:
         dialog = _Dialog(
             _UPLOAD_DIALOG, _dialog_problem(_NO_UPLOAD), status.HTTP_404_NOT_FOUND
         )
+    elif upload.status == UploadStatus.SUCCEEDED:
+        dialog = await _published_dialog(upload, auth_user, request)
     else:
         dialog = _Dialog(_UPLOAD_DIALOG, _upload_context(upload))
     return await _answer(request, auth_user, db, dialog)
+
+
+async def _transfer(
+    item_id: str,
+    data: TransferForm,
+    auth_user: object,
+    db: AsyncConnection,
+    request: Request,
+) -> Template:
+    user_sub = get_user_sub(auth_user)
+    item, orgs = await _editable_item(item_id, auth_user, request)
+    current = item.get("properties", {}).get(OWNER_FIELD)
+    if data.current != (current or ""):
+        return _owner_conflict(item, auth_user, orgs)
+    if data.owner == current:
+        # The form disables this choice, but a second tab can still send it.
+        return HTMXTemplate(
+            template_name="partials/imagery_owner.html",
+            context=_owner_context(item, auth_user, orgs),
+            re_target="#imagery-owner",
+            re_swap="outerHTML",
+        )
+    owner = _transfer_target(data.owner, user_sub, orgs)
+    # Recorded first, so a refused write rolls the record back with the request.
+    await DbImageryChange.create(
+        db,
+        DbImageryChange(
+            item_id=item_id,
+            field=OWNER_FIELD,
+            actor_sub=user_sub,
+            old_value=current,
+            new_value=owner,
+        ),
+    )
+    try:
+        updated = await pgstac.patch_properties(
+            item_id, {OWNER_FIELD: owner}, expect={OWNER_FIELD: current}
+        )
+    except pgstac.ItemChanged:
+        # The answer is not an error, so the record is dropped by hand.
+        await db.rollback()
+        item, orgs = await _editable_item(item_id, auth_user, request)
+        return _owner_conflict(item, auth_user, orgs)
+    if updated is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=_NOT_FOUND)
+    log.info("Transferred %s from %s to %s by %s", item_id, current, owner, user_sub)
+    moved_to = _owner_name(owner, user_sub, orgs)
+    message = f"Transferred {_summary(updated)['title']} to {moved_to}. {_MAP_FOLLOWS}"
+    # A member who is not a manager loses edit rights once it is handed over.
+    if not organisations.can_edit(owner, user_sub, orgs):
+        message += f" Only an owner or manager of {moved_to} can change it now."
+    return _done(message)
+
+
+def _owner_conflict(
+    item: dict[str, Any], auth_user: object, orgs: list[organisations.Organisation]
+) -> Template:
+    """Show the owner as it is now, rather than ask to close and open again."""
+    context = _owner_context(item, auth_user, orgs)
+    context["conflict"] = (
+        "The owner of this imagery changed while you had it open. It now belongs "
+        f"to {context['owner_name']}."
+    )
+    return HTMXTemplate(
+        template_name="partials/imagery_owner.html",
+        context=context,
+        re_target="#imagery-owner",
+        re_swap="outerHTML",
+        status_code=status.HTTP_409_CONFLICT,
+    )
 
 
 @post("/{item_id:str}/owner", status_code=status.HTTP_200_OK)
@@ -638,83 +795,38 @@ async def transfer_imagery(
     db: AsyncConnection,
     request: Request,
 ) -> Template:
-    """Transfer published imagery to another owner and render the form again."""
+    """Transfer published imagery to another owner."""
     _require_htmx(request)
-    user_sub = get_user_sub(auth_user)
-    item, orgs = await _editable_item(item_id, auth_user, request)
-    current = item.get("properties", {}).get(OWNER_FIELD)
-    if data.current != (current or ""):
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT, detail=_CHANGED_MEANWHILE
-        )
-    moved_to = None
-    if data.owner != current:
-        owner = _transfer_target(data.owner, user_sub, orgs)
-        # Recorded first, in the request's transaction: if the Item cannot be
-        # written, the record rolls back with it.
-        await DbImageryChange.create(
-            db,
-            DbImageryChange(
-                item_id=item_id,
-                field=OWNER_FIELD,
-                actor_sub=user_sub,
-                old_value=current,
-                new_value=owner,
-            ),
-        )
-        try:
-            updated = await pgstac.patch_properties(
-                item_id, {OWNER_FIELD: owner}, expect={OWNER_FIELD: current}
-            )
-        except pgstac.ItemChanged:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT, detail=_CHANGED_MEANWHILE
-            ) from None
-        if updated is None:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND, detail=_NOT_FOUND
-            )
-        log.info(
-            "Transferred %s from %s to %s by %s", item_id, current, owner, user_sub
-        )
-        item, moved_to = updated, _owner_name(owner, user_sub, orgs)
-    # A refusal lands inside the form; a success replaces the whole section and
-    # has the list behind the dialog ask again.
+    try:
+        return await _transfer(item_id, data, auth_user, db, request)
+    except HTTPException as err:
+        return _left_the_dialog(err)
+
+
+def _details_conflict(item: dict[str, Any]) -> Template:
+    """Show the details as they are now, rather than ask to close and open again."""
     return HTMXTemplate(
-        template_name="partials/imagery_owner.html",
-        context=_owner_context(item, auth_user, orgs, moved_to=moved_to),
-        re_target="#imagery-owner",
+        template_name="partials/imagery_details.html",
+        context={
+            **_details_context(item),
+            "conflict": (
+                "Someone changed this imagery while you had it open. The form now "
+                "shows the latest details. Make your change again."
+            ),
+        },
+        re_target="#imagery-details",
         re_swap="outerHTML",
-        trigger_event="imagery-changed" if moved_to else None,
-        after="receive",
+        status_code=status.HTTP_409_CONFLICT,
     )
 
 
-async def _write(
-    item_id: str, changes: dict[str, Any], expect: dict[str, Any]
-) -> dict[str, Any]:
-    """Write properties to the stored Item, refusing a stale or vanished one."""
-    try:
-        updated = await pgstac.patch_properties(item_id, changes, expect=expect)
-    except pgstac.ItemChanged:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT, detail=_CHANGED_MEANWHILE
-        ) from None
-    if updated is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=_NOT_FOUND)
-    return updated
-
-
-@post("/{item_id:str}/details", status_code=status.HTTP_200_OK)
-async def save_details(
+async def _save_details(
     item_id: str,
-    data: Annotated[DetailsForm, Body(media_type=RequestEncodingType.URL_ENCODED)],
+    data: DetailsForm,
     auth_user: object,
     db: AsyncConnection,
     request: Request,
 ) -> Template:
-    """Correct the details of published imagery and render the section again."""
-    _require_htmx(request)
     user_sub = get_user_sub(auth_user)
     item, _ = await _editable_item(item_id, auth_user, request)
     current = item.get("properties", {}).get(OWNER_FIELD)
@@ -728,9 +840,7 @@ async def save_details(
         ) from None
 
     if changed_meanwhile(item, edit, data.seen()):
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT, detail=_CHANGED_MEANWHILE
-        )
+        return _details_conflict(item)
 
     try:
         edits = item_changes(item, edit)
@@ -741,43 +851,63 @@ async def save_details(
             detail=_LICENCE_REFUSED[type(err)],
         ) from None
 
-    if edits.properties:
-        # Recorded first, so a refused write rolls the rows back with the request.
-        for field, old, new in edits.history:
-            await DbImageryChange.create(
-                db,
-                DbImageryChange(
-                    item_id=item_id,
-                    field=field,
-                    actor_sub=user_sub,
-                    old_value=old,
-                    new_value=new,
-                ),
-            )
+    if not edits.properties:
+        return HTMXTemplate(
+            template_name="partials/imagery_details.html",
+            context={**_details_context(item), "unchanged": True},
+            re_target="#imagery-details",
+            re_swap="outerHTML",
+        )
+
+    # Recorded first, so a refused write rolls the rows back with the request.
+    for field, old, new in edits.history:
+        await DbImageryChange.create(
+            db,
+            DbImageryChange(
+                item_id=item_id,
+                field=field,
+                actor_sub=user_sub,
+                old_value=old,
+                new_value=new,
+            ),
+        )
+    try:
         # Also refuses an Item transferred since it was checked.
-        item = await _write(
-            item_id, dict(edits.properties), {**edits.expected, OWNER_FIELD: current}
-        )
-        log.info(
-            "Edited %s on %s by %s",
-            ", ".join(f for f, _, _ in edits.history),
+        updated = await pgstac.patch_properties(
             item_id,
-            user_sub,
+            dict(edits.properties),
+            expect={**edits.expected, OWNER_FIELD: current},
         )
-    # A refusal lands inside the form; a save replaces the whole section and has
-    # the list behind the dialog ask again.
-    return HTMXTemplate(
-        template_name="partials/imagery_details.html",
-        context={
-            **_details_context(item),
-            "saved": bool(edits.properties),
-            "unchanged": not edits.properties,
-        },
-        re_target="#imagery-details",
-        re_swap="outerHTML",
-        trigger_event="imagery-changed" if edits.properties else None,
-        after="receive",
+    except pgstac.ItemChanged:
+        # The answer is not an error, so the records are dropped by hand.
+        await db.rollback()
+        item, _ = await _editable_item(item_id, auth_user, request)
+        return _details_conflict(item)
+    if updated is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=_NOT_FOUND)
+    log.info(
+        "Edited %s on %s by %s",
+        ", ".join(f for f, _, _ in edits.history),
+        item_id,
+        user_sub,
     )
+    return _done(f"Saved the details of {_summary(updated)['title']}. {_MAP_FOLLOWS}")
+
+
+@post("/{item_id:str}/details", status_code=status.HTTP_200_OK)
+async def save_details(
+    item_id: str,
+    data: Annotated[DetailsForm, Body(media_type=RequestEncodingType.URL_ENCODED)],
+    auth_user: object,
+    db: AsyncConnection,
+    request: Request,
+) -> Template:
+    """Correct the details of published imagery."""
+    _require_htmx(request)
+    try:
+        return await _save_details(item_id, data, auth_user, db, request)
+    except HTTPException as err:
+        return _left_the_dialog(err)
 
 
 imagery_router = Router(

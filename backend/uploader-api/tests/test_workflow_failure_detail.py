@@ -34,7 +34,7 @@ def test_every_failed_step_is_reported():
             },
         }
     )
-    assert detail == "upload-cog: exit code 1; upload-meta: pod deleted"
+    assert detail == "upload-cog: exit code 1. upload-meta: pod deleted"
 
 
 def test_a_dag_parent_is_not_mistaken_for_a_reason():

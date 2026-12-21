@@ -638,6 +638,7 @@ document.addEventListener("DOMContentLoaded", () => {
     submit.textContent = remoteMode ? "Registering…" : "Uploading…";
     // Show the bar before the first request so the click never looks ignored.
     setProgress(null, remoteMode ? "Starting…" : "Preparing upload…");
+    const anonymous = isAnonymous(form);
     let submitted = false;
     try {
       if (remoteMode) {
@@ -650,15 +651,19 @@ document.addEventListener("DOMContentLoaded", () => {
       showError(err.message, true);
       // Completed parts survive in the upload session, so a retry picks them up.
       haltProgress(remoteMode ? "Stopped." : "Stopped. Start the upload again to resume it.");
-    } finally {
-      submit.textContent = submitLabel;
-      setSourceControlsDisabled(false);
-      if (submitted && prefilledUrl) {
-        lockRemoteForm();
-      } else {
-        submit.disabled = false;
-        if (submitted) clearImageFields(form);
-      }
+    }
+    // Manage does not list anonymous uploads, so those stay on this page.
+    if (submitted && !anonymous) {
+      window.location.assign("/imagery");
+      return;
+    }
+    submit.textContent = submitLabel;
+    setSourceControlsDisabled(false);
+    if (submitted && prefilledUrl) {
+      lockRemoteForm();
+    } else {
+      submit.disabled = false;
+      if (submitted) clearImageFields(form);
     }
   });
 });

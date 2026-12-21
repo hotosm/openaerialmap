@@ -86,7 +86,7 @@ async def create_multipart(
     if data.content_type not in ALLOWED_CONTENT_TYPES:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Unsupported content type; upload a GeoTIFF.",
+            detail="Unsupported content type. Upload a GeoTIFF.",
         )
     if data.size_bytes > settings.MAX_UPLOAD_BYTES:
         raise HTTPException(
