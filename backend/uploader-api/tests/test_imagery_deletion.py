@@ -326,9 +326,10 @@ async def test_the_owner_deletes_and_expires_is_30_days_out(
     expires = datetime.fromisoformat(props[EXPIRES_FIELD])
     left = expires - datetime.now(UTC)
     assert timedelta(days=GRACE_PERIOD_DAYS - 1) < left <= timedelta(GRACE_PERIOD_DAYS)
-    assert resp.context["deletion_notice"] == "deleted"
-    assert resp.headers["HX-Retarget"] == "#imagery-deletion"
-    # The list behind the dialog asks again, and the imagery drops out of it.
+    assert resp.context["variant"] == "success"
+    assert resp.context["message"].startswith("Deleted ")
+    assert resp.headers["HX-Retarget"] == "#imagery-notice"
+    # The dialog closes, the list asks again and the imagery drops out of it.
     assert "imagery-changed" in resp.headers["HX-Trigger"]
     assert await _history(db, item_id) == [
         (EXPIRES_FIELD, None, props[EXPIRES_FIELD], account["sub"])
@@ -354,9 +355,8 @@ async def test_a_member_who_is_not_a_manager_cannot_delete(
     member_of(organisations.Organisation(id="org-1", name="Mappers", role="member"))
     item_id, props = await published(_ORG.owner_id)
 
-    with pytest.raises(HTTPException) as err:
-        await _delete(db, account, item_id)
-    assert err.value.status_code == status.HTTP_403_FORBIDDEN
+    resp = await _delete(db, account, item_id)
+    assert resp.status_code == status.HTTP_403_FORBIDDEN
     assert EXPIRES_FIELD not in props
 
 
@@ -367,15 +367,14 @@ async def test_an_unowned_item_needs_an_admin(
     member_of()
     item_id, props = await published(None)
 
-    with pytest.raises(HTTPException) as err:
-        await _delete(db, account, item_id)
-    assert err.value.status_code == status.HTTP_403_FORBIDDEN
+    resp = await _delete(db, account, item_id)
+    assert resp.status_code == status.HTTP_403_FORBIDDEN
+    assert EXPIRES_FIELD not in props
 
     admins("admin@example.org")
     resp = await _delete(db, {**account, **_ADMIN}, item_id)
+    assert resp.status_code == status.HTTP_200_OK
     assert EXPIRES_FIELD in props
-    # The admin doesn't see the message "contact the OAM team"
-    assert resp.context["restorable"] is True
 
 
 @pytest.mark.asyncio
@@ -385,9 +384,8 @@ async def test_an_item_without_an_upload_cannot_be_deleted(
     member_of()
     item_id, props = await published(account["sub"], uploaded=False)
 
-    with pytest.raises(HTTPException) as err:
-        await _delete(db, account, item_id)
-    assert err.value.status_code == status.HTTP_404_NOT_FOUND
+    resp = await _delete(db, account, item_id)
+    assert resp.status_code == status.HTTP_404_NOT_FOUND
     assert EXPIRES_FIELD not in props
 
 
@@ -439,7 +437,7 @@ async def test_deleting_twice_keeps_the_first_date(db, account, member_of, publi
     resp = await _delete(db, account, item_id)
 
     assert props[EXPIRES_FIELD] == first
-    assert resp.context["deletion_notice"] is None
+    assert resp.headers["HX-Retarget"] == "#imagery-deletion"
     assert "HX-Trigger" not in resp.headers
     assert await _history(db, item_id) == []
 
@@ -459,8 +457,9 @@ async def test_an_admin_restores_deleted_imagery_whoever_owns_it(
     resp = await _restore(db, {**account, **_ADMIN}, item_id)
 
     assert EXPIRES_FIELD not in props
-    assert resp.context["deletion_notice"] == "restored"
-    assert resp.headers["HX-Retarget"] == "#imagery-deletion"
+    assert resp.context["variant"] == "success"
+    assert resp.context["message"].startswith("Restored ")
+    assert resp.headers["HX-Retarget"] == "#imagery-notice"
     # The manage list asks again the item when the admin is the owner too
     assert "imagery-changed" in resp.headers["HX-Trigger"]
     assert await _history(db, item_id) == [
@@ -477,9 +476,8 @@ async def test_the_owner_cannot_restore_what_they_deleted(
     expires = _in(days=3)
     item_id, props = await published(account["sub"], expires=expires)
 
-    with pytest.raises(HTTPException) as err:
-        await _restore(db, account, item_id)
-    assert err.value.status_code == status.HTTP_403_FORBIDDEN
+    resp = await _restore(db, account, item_id)
+    assert resp.status_code == status.HTTP_403_FORBIDDEN
     assert props[EXPIRES_FIELD] == expires
     assert await _history(db, item_id) == []
 
@@ -547,10 +545,8 @@ async def test_a_restore_that_loses_to_the_purge_is_refused(
 
     monkeypatch.setattr(pgstac, "clear_expires", already_purged)
 
-    with pytest.raises(HTTPException) as err:
-        async with db.transaction():
-            await _restore(db, {**account, **_ADMIN}, item_id)
-    assert err.value.status_code == status.HTTP_404_NOT_FOUND
+    resp = await _restore(db, {**account, **_ADMIN}, item_id)
+    assert resp.status_code == status.HTTP_404_NOT_FOUND
     assert await _history(db, item_id) == []
 
 
@@ -786,6 +782,8 @@ def test_the_delete_dialog_says_what_happens(
     # Cancel goes back to editing rather than closing.
     assert f'hx-get="/imagery/{_ITEM_ID}"' in resp.text
     assert "restore" not in resp.text.lower()
+    # A delete answers with a toast, so the dialog closes itself.
+    assert 'hx-on:imagery-changed="this.open = false"' in resp.text
 
 
 def test_a_link_to_deleted_imagery_says_when_it_goes_and_who_can_undo_it(
@@ -922,21 +920,6 @@ def test_an_admin_cannot_open_imagery_of_others_that_is_not_deleted(
 
     assert resp.status_code == status.HTTP_403_FORBIDDEN
     assert "hx-post" not in resp.text
-
-
-def test_restored_imagery_says_so_and_offers_nothing_else():
-    env = Environment(loader=FileSystemLoader(APP_DIR / "templates"), autoescape=True)
-    html = env.get_template("partials/imagery_deletion.html").render(
-        item_id="x",
-        title="Ward 5",
-        removal_label="23 Dec 2026",
-        expires_label=None,
-        deletion_notice="restored",
-        support_url="",
-    )
-
-    assert "Restored." in html
-    assert "hx-post" not in html
 
 
 def test_without_a_support_url_the_dialog_still_says_who_to_ask():

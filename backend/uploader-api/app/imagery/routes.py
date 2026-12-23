@@ -59,8 +59,7 @@ log = logging.getLogger(__name__)
 
 OWNER_FIELD = "oam:owner_id"
 _CHANGED_MEANWHILE = (
-    "This imagery changed meanwhile. Close this dialog and open it again to see "
-    "the latest values."
+    "This imagery changed while you had it open. Close this dialog and open it again."
 )
 _NOT_FOUND = "No published imagery has that id."
 # Refusals the dialog cannot fix, so it closes and a toast says why.
@@ -383,7 +382,6 @@ def _details_context(item: dict[str, Any], *, deletable: bool) -> dict[str, Any]
 def _deletion_context(
     item: dict[str, Any],
     *,
-    notice: str | None = None,
     restorable: bool = False,
     removing: bool = False,
 ) -> dict[str, Any]:
@@ -400,7 +398,6 @@ def _deletion_context(
         "removal_label": _date_label(now + timedelta(days=GRACE_PERIOD_DAYS)),
         "expires_label": _date_label(expires) if expires else None,
         "removing": removing or (expires is not None and expires <= now),
-        "deletion_notice": notice,
         "restorable": restorable,
         "support_url": settings.SUPPORT_URL,
     }
@@ -410,14 +407,12 @@ async def _deletion_context_for(
     auth_user: object,
     db: AsyncConnection,
     item: dict[str, Any],
-    *,
-    notice: str | None = None,
 ) -> dict[str, Any]:
     """Build the delete dialog for the caller: an admin can restore deleted imagery."""
     if _expires(item) is None or not is_admin(auth_user):
-        return _deletion_context(item, notice=notice)
+        return _deletion_context(item)
     began = await _purge_began(db, item["id"])
-    return _deletion_context(item, notice=notice, restorable=not began, removing=began)
+    return _deletion_context(item, restorable=not began, removing=began)
 
 
 def _closing(message: str, variant: str, status_code: int) -> Template:
@@ -1067,6 +1062,58 @@ async def save_details(
         return _left_the_dialog(err)
 
 
+async def _delete(
+    item_id: str, auth_user: object, db: AsyncConnection, request: Request
+) -> Template:
+    user_sub = get_user_sub(auth_user)
+    item, _ = await _editable_item(item_id, auth_user, request, deleting=True)
+    if not await _is_upload(db, item_id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=_NOT_UPLOADED)
+    props = item.get("properties", {})
+    if _expires(item) is not None:
+        # Deleted from another tab since. The first date stays, and the dialog shows it.
+        return HTMXTemplate(
+            template_name="partials/imagery_deletion.html",
+            context=await _deletion_context_for(auth_user, db, item),
+            re_target="#imagery-deletion",
+            re_swap="outerHTML",
+        )
+    expires = datetime.now(UTC) + timedelta(days=GRACE_PERIOD_DAYS)
+    # Recorded first, so a refused write rolls the record back with the request.
+    await DbImageryChange.create(
+        db,
+        DbImageryChange(
+            item_id=item_id,
+            field=EXPIRES_FIELD,
+            actor_sub=user_sub,
+            old_value=props.get(EXPIRES_FIELD),
+            new_value=pgstac.expires_value(expires),
+        ),
+    )
+    try:
+        updated = await pgstac.set_expires(
+            item_id,
+            expires,
+            expect={
+                OWNER_FIELD: props.get(OWNER_FIELD),
+                EXPIRES_FIELD: props.get(EXPIRES_FIELD),
+            },
+        )
+    except pgstac.ItemChanged:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail=_CHANGED_MEANWHILE
+        ) from None
+    if updated is None:
+        # The answer is not an error, so the record is dropped by hand.
+        await db.rollback()
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=_NOT_FOUND)
+    log.info("Deleted %s by %s", item_id, user_sub)
+    return _done(
+        f"Deleted {_summary(updated)['title']}. It leaves the map when the global "
+        f"mosaic next rebuilds and is removed for good on {_date_label(expires)}."
+    )
+
+
 @post("/{item_id:str}/delete", status_code=status.HTTP_200_OK)
 async def delete_imagery(
     item_id: str,
@@ -1076,54 +1123,10 @@ async def delete_imagery(
 ) -> Template:
     """Delete imagery; it is purged for good when the grace period ends."""
     _require_htmx(request)
-    user_sub = get_user_sub(auth_user)
-    item, _ = await _editable_item(item_id, auth_user, request, deleting=True)
-    if not await _is_upload(db, item_id):
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=_NOT_UPLOADED)
-    props = item.get("properties", {})
-    notice = None
-    # Deleting twice keeps the first date.
-    if _expires(item) is None:
-        expires = datetime.now(UTC) + timedelta(days=GRACE_PERIOD_DAYS)
-        # Recorded first, in the request's transaction: if the Item cannot be
-        # written, the record rolls back with it.
-        await DbImageryChange.create(
-            db,
-            DbImageryChange(
-                item_id=item_id,
-                field=EXPIRES_FIELD,
-                actor_sub=user_sub,
-                old_value=props.get(EXPIRES_FIELD),
-                new_value=pgstac.expires_value(expires),
-            ),
-        )
-        try:
-            updated = await pgstac.set_expires(
-                item_id,
-                expires,
-                expect={
-                    OWNER_FIELD: props.get(OWNER_FIELD),
-                    EXPIRES_FIELD: props.get(EXPIRES_FIELD),
-                },
-            )
-        except pgstac.ItemChanged:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT, detail=_CHANGED_MEANWHILE
-            ) from None
-        if updated is None:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND, detail=_NOT_FOUND
-            )
-        log.info("Deleted %s by %s", item_id, user_sub)
-        item, notice = updated, "deleted"
-    return HTMXTemplate(
-        template_name="partials/imagery_deletion.html",
-        context=await _deletion_context_for(auth_user, db, item, notice=notice),
-        re_target="#imagery-deletion",
-        re_swap="outerHTML",
-        trigger_event="imagery-changed" if notice else None,
-        after="receive",
-    )
+    try:
+        return await _delete(item_id, auth_user, db, request)
+    except HTTPException as err:
+        return _left_the_dialog(err)
 
 
 _ADMINS_ONLY = "Only an OAM admin can restore deleted imagery."
@@ -1133,15 +1136,7 @@ _PURGE_BEGAN = (
 )
 
 
-@post("/{item_id:str}/restore", status_code=status.HTTP_200_OK)
-async def restore_imagery(
-    item_id: str,
-    auth_user: object,
-    db: AsyncConnection,
-    request: Request,
-) -> Template:
-    """Undo a deletion before its purge begins; only an admin can."""
-    _require_htmx(request)
+async def _restore(item_id: str, auth_user: object, db: AsyncConnection) -> Template:
     if not is_admin(auth_user):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=_ADMINS_ONLY)
     user_sub = get_user_sub(auth_user)
@@ -1173,16 +1168,29 @@ async def restore_imagery(
             status_code=status.HTTP_409_CONFLICT, detail=_CHANGED_MEANWHILE
         ) from None
     if restored is None:
+        # The answer is not an error, so the record is dropped by hand.
+        await db.rollback()
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=_NOT_FOUND)
     log.info("Restored %s by %s", item_id, user_sub)
-    return HTMXTemplate(
-        template_name="partials/imagery_deletion.html",
-        context=_deletion_context(restored, notice="restored"),
-        re_target="#imagery-deletion",
-        re_swap="outerHTML",
-        trigger_event="imagery-changed",
-        after="receive",
+    return _done(
+        f"Restored {_summary(restored)['title']}. It returns to the map when the "
+        "global mosaic next rebuilds."
     )
+
+
+@post("/{item_id:str}/restore", status_code=status.HTTP_200_OK)
+async def restore_imagery(
+    item_id: str,
+    auth_user: object,
+    db: AsyncConnection,
+    request: Request,
+) -> Template:
+    """Undo a deletion before its purge begins; only an admin can."""
+    _require_htmx(request)
+    try:
+        return await _restore(item_id, auth_user, db)
+    except HTTPException as err:
+        return _left_the_dialog(err)
 
 
 imagery_router = Router(

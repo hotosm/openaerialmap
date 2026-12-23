@@ -1,15 +1,5 @@
 <section id="imagery-deletion">
-  {% if deletion_notice == "restored" %}
-  <wa-callout variant="success">
-    <span
-      >Restored. <strong>{{ title }}</strong> is no longer deleted and returns to the map when the
-      global mosaic next rebuilds.</span
-    >
-  </wa-callout>
-  <div class="oam-actions">
-    <wa-button appearance="outlined" data-dialog="close">Close</wa-button>
-  </div>
-  {% elif expires_label %} {% if removing %}
+  {% if expires_label %} {% if removing %}
   <wa-callout variant="warning">
     {% if restorable %}
     <span
@@ -23,7 +13,7 @@
   {% else %}
   <wa-callout variant="warning">
     <span
-      >{% if deletion_notice == "deleted" %}Deleted. {% endif %}<strong>{{ title }}</strong> leaves
+      ><strong>{{ title }}</strong> leaves
       the map when the global mosaic next rebuilds and is removed for good on
       <strong>{{ expires_label }}</strong>. Until then, links that mapping projects use keep
       working.</span
