@@ -10,13 +10,13 @@ import {
 } from "../utils/constants";
 import { formatDate, formatPlatform, formatSensor } from "../utils/format";
 import { triggerTilepack, type TilepackFormat } from "../utils/tilepack";
-
+ 
 interface Props {
   feature: ImageFeature;
   onSelect: (f: ImageFeature | null) => void;
   isSelected: boolean;
 }
-
+ 
 // TiTiler-PgSTAC tile URL template for iD / JOSM handoff and the "Copy
 // TMS" button. Uses the exact same endpoint MapLibre consumes for the
 // full-res raster overlay (see utils/tiles.ts:getTmsUrl); editors read
@@ -34,7 +34,20 @@ function tmsTemplate(p: ImageFeature["properties"]): string {
     `/tiles/WebMercatorQuad/{z}/{x}/{y}?assets=${p.assetName}`;
   return p.renderParams ? `${base}&${p.renderParams}` : `${base}&nodata=0`;
 }
-
+ 
+// credit line to paste into a changeset comment
+function attributionText(p: ImageFeature["properties"]): string {
+  const parts = [p.title || p.id, p.provider, p.license, formatDate(p.date)].filter(Boolean);
+  return p.id ? `${parts.join(" - ")} (${p.id})` : parts.join(" - ");
+}
+ 
+// one entry per copy button, used by the sr-only message below
+const copyTargets: Record<string, string> = {
+  link: "Link",
+  tms: "TMS URL",
+  attribution: "Attribution",
+};
+ 
 // STAC Browser (https://github.com/radiantearth/stac-browser) reads a
 // remote catalog via `/external/<url without protocol>` and renders a
 // rich metadata page for the item - useful for anything beyond the
@@ -45,7 +58,7 @@ function stacBrowserItemUrl(itemId: string, collection: string): string {
   const stacHostPath = STAC_URL.replace(/^https?:\/\//, "");
   return `${STAC_BROWSER_URL}/external/${stacHostPath}/collections/${collection || COLLECTION_ID}/items/${itemId}`;
 }
-
+ 
 // One state machine per format. The button always presents as
 // "Download <format>" - user does not need to know whether the
 // archive already exists. Behind the scenes:
@@ -65,14 +78,14 @@ function formatWait(seconds: number): string {
   const rest = minutes % 60;
   return rest ? `${hours}h ${rest} min` : `${hours}h`;
 }
-
+ 
 type TilepackState =
   | { kind: "idle" }
   | { kind: "working" }
   | { kind: "pending" }
   | { kind: "ready"; url: string }
   | { kind: "error"; message: string };
-
+ 
 export default function ImageCard({ feature, onSelect, isSelected }: Props) {
   const [isExpanded, setIsExpanded] = useState(isSelected);
   const [copyFeedback, setCopyFeedback] = useState<string | null>(null);
@@ -97,12 +110,12 @@ export default function ImageCard({ feature, onSelect, isSelected }: Props) {
   // react-hooks/refs) so we can reset local expansion when the prop
   // flips. Users can still toggle "Show/Hide Details" mid-selection.
   const [prevSelected, setPrevSelected] = useState(isSelected);
-
+ 
   if (isSelected !== prevSelected) {
     setPrevSelected(isSelected);
     setIsExpanded(isSelected);
   }
-
+ 
   // Scroll-into-view is a DOM side effect, so it stays in useEffect.
   useEffect(() => {
     if (!isSelected) return;
@@ -114,9 +127,9 @@ export default function ImageCard({ feature, onSelect, isSelected }: Props) {
     }, 100);
     return () => clearTimeout(t);
   }, [isSelected]);
-
+ 
   const p = feature.properties;
-
+ 
   // Fire (or re-check) a canonical tilepack build. When the packager
   // reports ready we open the archive URL so the user's click behaves
   // like a real download - no extra "click again to download" step.
@@ -160,7 +173,7 @@ export default function ImageCard({ feature, onSelect, isSelected }: Props) {
       });
     }
   };
-
+ 
   const stop = (e: React.MouseEvent) => e.stopPropagation();
   const handleCopy = async (e: React.MouseEvent, text: string, feedbackId: string) => {
     e.stopPropagation();
@@ -172,19 +185,29 @@ export default function ImageCard({ feature, onSelect, isSelected }: Props) {
     }
     setTimeout(() => setCopyFeedback(null), 2000);
   };
-
+ 
   const copyLabel = (feedbackId: string, defaultLabel: string) => {
     if (copyFeedback === feedbackId) return "Copied!";
     if (copyFeedback === `${feedbackId}-failed`) return "Copy failed";
     return defaultLabel;
   };
-
+ 
+  const copyAnnouncement = () => {
+    if (!copyFeedback) return "";
+    const failed = copyFeedback.endsWith("-failed");
+    const id = failed ? copyFeedback.slice(0, -"-failed".length) : copyFeedback;
+    const noun = copyTargets[id];
+    return failed
+      ? `Could not copy the ${noun ?? "text"}. Try again.`
+      : `${noun ?? "Text"} copied to clipboard.`;
+  };
+ 
   const shareUrl = () => {
     const url = new URL(window.location.href);
     if (p.id) url.searchParams.set("selected_id", p.id);
     return url.toString();
   };
-
+ 
   // JOSM Remote Control: `url` must be a plain template (no `tms[22]:` prefix,
   // see #336) and the last parameter. `bounds` (minlat,minlon,maxlat,maxlon)
   // stops JOSM requesting tiles outside the footprint.
@@ -208,7 +231,7 @@ export default function ImageCard({ feature, onSelect, isSelected }: Props) {
       );
     }
   };
-
+ 
   const handleOpenId = (e: React.MouseEvent) => {
     e.stopPropagation();
     const url = tmsTemplate(p);
@@ -222,7 +245,7 @@ export default function ImageCard({ feature, onSelect, isSelected }: Props) {
     )}`;
     window.open(idUrl, "_blank");
   };
-
+ 
   return (
     <div
       ref={cardRef}
@@ -234,11 +257,7 @@ export default function ImageCard({ feature, onSelect, isSelected }: Props) {
       }`}
     >
       <span className="sr-only" aria-live="polite" aria-atomic="true">
-        {copyFeedback
-          ? copyFeedback.endsWith("-failed")
-            ? `Could not copy the ${copyFeedback.startsWith("link") ? "link" : "TMS URL"}. Try again.`
-            : `${copyFeedback === "link" ? "Link" : "TMS URL"} copied to clipboard.`
-          : ""}
+        {copyAnnouncement()}
       </span>
       {isSelected && (
         // Prominent deselect affordance. When an image is selected the
@@ -260,7 +279,7 @@ export default function ImageCard({ feature, onSelect, isSelected }: Props) {
           <wa-icon name="xmark" variant="solid" auto-width />
         </button>
       )}
-
+ 
       <div className="p-4">
         <div className="aspect-video bg-gray-100 rounded-md mb-3 overflow-hidden relative border border-gray-200 shadow-inner">
           {p.thumbnail ? (
@@ -276,7 +295,7 @@ export default function ImageCard({ feature, onSelect, isSelected }: Props) {
             </div>
           )}
         </div>
-
+ 
         <div className="flex justify-between items-start gap-2 pr-6">
           <h3
             className={`font-bold text-sm leading-tight ${
@@ -286,7 +305,7 @@ export default function ImageCard({ feature, onSelect, isSelected }: Props) {
             {p.title}
           </h3>
         </div>
-
+ 
         <div className="flex items-center gap-2 text-xs text-gray-500 mt-2 flex-wrap">
           <span className="font-medium text-gray-700">{formatDate(p.date)}</span>
           <span className="text-gray-300">•</span>
@@ -300,7 +319,7 @@ export default function ImageCard({ feature, onSelect, isSelected }: Props) {
             {collectionLabel(p.collection)}
           </span>
         </div>
-
+ 
         <div className="flex items-center gap-2 mt-3 pt-3 border-t border-gray-100">
           <button
             type="button"
@@ -334,7 +353,7 @@ export default function ImageCard({ feature, onSelect, isSelected }: Props) {
           )}
         </div>
       </div>
-
+ 
       {isExpanded && (
         <div className="bg-gray-50 px-4 py-4 text-xs border-t border-gray-100 text-gray-600">
           <div className="mb-4 pb-3 border-b border-gray-200">
@@ -366,6 +385,16 @@ export default function ImageCard({ feature, onSelect, isSelected }: Props) {
               >
                 {copyLabel("tms", "Copy TMS")}
               </wa-button>
+              <wa-button
+                size="s"
+                appearance="outlined"
+                class="flex-1"
+                onClick={(e) => handleCopy(e, attributionText(p), "attribution")}
+              >
+                {copyLabel("attribution", "Copy attribution")}
+              </wa-button>
+            </div>
+            <div className="flex gap-2 mt-2">
               <wa-button size="s" appearance="outlined" class="flex-1" onClick={handleOpenId}>
                 Open iD
               </wa-button>
@@ -464,16 +493,16 @@ export default function ImageCard({ feature, onSelect, isSelected }: Props) {
     </div>
   );
 }
-
+ 
 interface TilepackButtonProps {
   format: TilepackFormat;
   state: TilepackState;
   onGenerate: () => void;
 }
-
+ 
 function TilepackButton({ format, state, onGenerate }: TilepackButtonProps) {
   const label = format === "pmtiles" ? "PMTiles" : "MBTiles";
-
+ 
   // Ready: we already have a URL (either from an earlier "ready"
   // response in this session, or the packager returned 200 on the
   // triggering click). Open in a new tab so the browser handles
@@ -494,7 +523,7 @@ function TilepackButton({ format, state, onGenerate }: TilepackButtonProps) {
       </wa-button>
     );
   }
-
+ 
   // Working (POST in flight) or pending (server returned 202) both
   // show the spinner. Pending is still clickable so the user can
   // re-check without waiting on background polling.
@@ -518,7 +547,7 @@ function TilepackButton({ format, state, onGenerate }: TilepackButtonProps) {
       </wa-button>
     );
   }
-
+ 
   // Idle or error. Error surfaces a danger-variant button; the
   // accompanying message is rendered by the parent below the button
   // row.
@@ -538,3 +567,4 @@ function TilepackButton({ format, state, onGenerate }: TilepackButtonProps) {
     </wa-button>
   );
 }
+ 
