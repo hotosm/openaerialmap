@@ -380,8 +380,8 @@ class DbUpload:
         """Record that the imagery is gone, keeping the first purge time."""
         async with db.cursor() as cur:
             await cur.execute(
-                "UPDATE uploads SET purged_at = COALESCE(purged_at, NOW()), "
-                "updated_at = NOW() WHERE id = %(id)s;",
+                "UPDATE uploads SET purged_at = COALESCE(purged_at, NOW()) "
+                "WHERE id = %(id)s;",
                 {"id": upload_id},
             )
 
@@ -391,7 +391,7 @@ class DbUpload:
         async with db.cursor() as cur:
             await cur.execute(
                 "UPDATE uploads SET purge_started_at = "
-                "COALESCE(purge_started_at, NOW()), updated_at = NOW() "
+                "COALESCE(purge_started_at, NOW()) "
                 "WHERE id = %(id)s;",
                 {"id": upload_id},
             )
@@ -419,7 +419,7 @@ class DbUpload:
         """Forget a purge that found its imagery no longer expired."""
         async with db.cursor() as cur:
             await cur.execute(
-                "UPDATE uploads SET purge_started_at = NULL, updated_at = NOW() "
+                "UPDATE uploads SET purge_started_at = NULL "
                 "WHERE id = %(id)s AND purged_at IS NULL;",
                 {"id": upload_id},
             )
@@ -466,6 +466,19 @@ class DbUpload:
         async with db.cursor(row_factory=class_row(cls)) as cur:
             await cur.execute(
                 "SELECT * FROM uploads WHERE id = %(id)s AND user_sub = %(u)s;",
+                {"id": upload_id, "u": user_sub},
+            )
+            return await cur.fetchone()
+
+    @classmethod
+    async def get_visible(
+        cls, db: AsyncConnection, upload_id: str, user_sub: str
+    ) -> Self | None:
+        """Fetch an upload the user owns, or anyone's once it is published."""
+        async with db.cursor(row_factory=class_row(cls)) as cur:
+            await cur.execute(
+                "SELECT * FROM uploads WHERE id = %(id)s "
+                "AND (user_sub = %(u)s OR status = 'Succeeded');",
                 {"id": upload_id, "u": user_sub},
             )
             return await cur.fetchone()
@@ -519,9 +532,11 @@ class DbUpload:
             return await cur.fetchall()
 
     @classmethod
-    async def filenames(cls, db: AsyncConnection, ids: list[str]) -> dict[str, str]:
-        """Map Item ids to the file uploaded for them, where there was an upload."""
-        # Imported Items have ids that are not UUIDs, and the column would refuse them.
+    async def filenames(
+        cls, db: AsyncConnection, ids: list[str]
+    ) -> dict[str, str | None]:
+        """Map the Items that came through an upload to the file uploaded for them."""
+        # Ingested Items have ids that are not UUIDs, and the column would refuse them.
         upload_ids = []
         for item_id in ids:
             try:
@@ -534,7 +549,7 @@ class DbUpload:
             "SELECT id, filename FROM uploads WHERE id = ANY(%(ids)s);",
             {"ids": upload_ids},
         )
-        return {str(row[0]): row[1] for row in await cur.fetchall() if row[1]}
+        return {str(row[0]): row[1] or None for row in await cur.fetchall()}
 
     @classmethod
     async def anonymous_by_ids(

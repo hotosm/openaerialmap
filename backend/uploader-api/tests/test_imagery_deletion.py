@@ -642,21 +642,24 @@ async def test_a_transfer_racing_a_delete_is_refused(
     item_id, props = await published(account["sub"])
     shown = dict(props)
 
+    read = pgstac.get_item
+    stale = [{"id": item_id, "properties": shown}]
+
     async def read_before_the_delete(wanted):
-        return {"id": item_id, "properties": shown}
+        return stale.pop() if stale else await read(wanted)
 
     monkeypatch.setattr(pgstac, "get_item", read_before_the_delete)
     props[EXPIRES_FIELD] = (datetime.now(UTC) + timedelta(days=30)).isoformat()
 
     with pytest.raises(HTTPException) as err:
-        async with db.transaction():
-            await routes.transfer_imagery.fn(
-                item_id=item_id,
-                data=routes.TransferForm(owner=_ORG.owner_id, current=account["sub"]),
-                auth_user=account,
-                db=db,
-                request=_request(),
-            )
+        await routes.transfer_imagery.fn(
+            item_id=item_id,
+            data=routes.TransferForm(owner=_ORG.owner_id, current=account["sub"]),
+            auth_user=account,
+            db=db,
+            request=_request(),
+        )
+    assert err.value.detail == routes._DELETED
     assert err.value.status_code == status.HTTP_409_CONFLICT
     assert props[OWNER_FIELD] == account["sub"]
     assert await _history(db, item_id) == []

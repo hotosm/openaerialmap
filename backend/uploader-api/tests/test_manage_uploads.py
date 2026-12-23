@@ -72,15 +72,28 @@ async def test_failures_are_listed_on_their_own_newest_first(db, new_upload):
 @pytest.mark.asyncio
 async def test_filenames_come_from_the_uploads_behind_items(db, new_upload):
     upload = await new_upload(filename="ward5.tif", status="Succeeded")
+    nameless = await new_upload(filename="", status="Succeeded")
 
     names = await DbUpload.filenames(
-        db, [upload.id, "legacy-item-7", str(uuid.uuid4())]
+        db, [upload.id, nameless.id, "legacy-item-7", str(uuid.uuid4())]
     )
 
-    # Imported Items have no upload row, and ids that are not UUIDs are fine.
-    assert names == {upload.id: "ward5.tif"}
+    # Ingested Items have ids that are not UUIDs and no upload row.
+    assert names == {upload.id: "ward5.tif", nameless.id: None}
 
 
 @pytest.mark.asyncio
 async def test_no_ids_is_no_query(db):
     assert await DbUpload.filenames(db, []) == {}
+
+
+@pytest.mark.asyncio
+async def test_only_a_published_upload_reaches_anyone_but_its_uploader(db, new_upload):
+    published = await new_upload(status="Succeeded")
+    failed = await new_upload(status="Failed")
+
+    assert (await DbUpload.get_visible(db, published.id, "hotosm|other")).id == (
+        published.id
+    )
+    assert await DbUpload.get_visible(db, failed.id, "hotosm|other") is None
+    assert (await DbUpload.get_visible(db, failed.id, failed.user_sub)).id == failed.id

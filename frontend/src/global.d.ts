@@ -123,7 +123,7 @@ interface CustomElements {
   "hot-announcement": HotAnnouncementAttributes;
   "hot-header": HotHeaderAttributes;
   "hotosm-auth": HotosmAuthAttributes;
-  "hotosm-tool-menu": DetailedHTMLProps<HTMLAttributes<HTMLElement>, HTMLElement>;
+  "hot-tool-menu": DetailedHTMLProps<HTMLAttributes<HTMLElement>, HTMLElement>;
   "wa-button": WaButtonAttributes;
   "wa-card": WaCardAttributes;
   "wa-callout": WaCalloutAttributes;

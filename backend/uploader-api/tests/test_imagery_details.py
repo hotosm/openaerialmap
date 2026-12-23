@@ -260,8 +260,8 @@ async def test_an_owner_can_correct_the_details(db, account, member_of, catalogu
 
     resp = await _save(db, account, title="New title", platform="aircraft")
 
-    assert resp.context["saved"] is True
-    assert resp.context["details"]["title"] == "New title"
+    assert resp.context["variant"] == "success"
+    assert resp.context["message"].startswith("Saved the details of New title.")
     assert props["title"] == "New title"
     assert props["oam:platform_type"] == "aircraft"
     assert await _history(db) == [
@@ -298,9 +298,10 @@ async def test_only_who_may_edit_can_save(  # noqa: PLR0913
     member_of(organisations.Organisation(id="org-1", name="Mappers", role=role))
     props = catalogue(owner)
 
-    with pytest.raises(HTTPException) as err:
-        await _save(db, account, item_id=item_id, title="New title")
-    assert err.value.status_code == expected
+    resp = await _save(db, account, item_id=item_id, title="New title")
+
+    assert resp.status_code == expected
+    assert resp.context["variant"] == "danger"
     assert props["title"] == "Old title"
 
 
@@ -330,7 +331,6 @@ async def test_a_form_saved_as_shown_writes_nothing(
 
     resp = await _save(db, account)
 
-    assert resp.context["saved"] is False
     assert resp.context["unchanged"] is True
     assert await _history(db) == []
 
@@ -400,26 +400,29 @@ async def test_a_save_based_on_stale_values_is_refused(
     member_of()
     props = catalogue(account["sub"], title="Their title")
 
-    with pytest.raises(HTTPException) as err:
-        await _save(db, account, title="New title")
-    assert err.value.status_code == status.HTTP_409_CONFLICT
+    resp = await _save(db, account, title="New title")
+
+    assert resp.status_code == status.HTTP_409_CONFLICT
+    assert resp.context["details"]["title"] == "Their title"
+    assert "Make your change again" in resp.context["conflict"]
     assert props["title"] == "Their title"
     assert await _history(db) == []
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("key", "value"),
+    ("key", "value", "expected"),
     [
-        ("title", "Their title"),
-        (OWNER_FIELD, "hotosm|someone-else"),
-        ("expires", _LATER),
+        # Still theirs to edit, so the form shows the latest details.
+        ("title", "Their title", status.HTTP_409_CONFLICT),
+        # No longer theirs, so the dialog closes.
+        (OWNER_FIELD, "hotosm|someone-else", status.HTTP_403_FORBIDDEN),
     ],
 )
 async def test_a_change_made_after_the_check_is_not_overwritten(  # noqa: PLR0913
-    db, account, member_of, catalogue, monkeypatch, key, value
+    db, account, member_of, catalogue, monkeypatch, key, value, expected
 ):
-    """Edited, transferred or deleted between reading the Item and writing it."""
+    """Edited, or transferred, between reading the Item and writing it."""
     member_of()
     props = catalogue(account["sub"])
     read = pgstac.get_item
@@ -432,10 +435,36 @@ async def test_a_change_made_after_the_check_is_not_overwritten(  # noqa: PLR091
 
     monkeypatch.setattr(pgstac, "get_item", changed_meanwhile)
 
+    resp = await _save(db, account, title="New title")
+
+    assert resp.status_code == expected
+    assert props[key] == value
+    # The answer is not an error, so the records are dropped by hand.
+    assert await _history(db) == []
+
+
+@pytest.mark.asyncio
+async def test_imagery_deleted_after_the_check_is_not_edited(
+    db, account, member_of, catalogue, monkeypatch
+):
+    member_of()
+    props = catalogue(account["sub"])
+    read = pgstac.get_item
+
+    async def deleted_meanwhile(item_id):
+        item = await read(item_id)
+        snapshot = {**item, "properties": dict(item["properties"])}
+        props["expires"] = _LATER
+        return snapshot
+
+    monkeypatch.setattr(pgstac, "get_item", deleted_meanwhile)
+
     with pytest.raises(HTTPException) as err:
         await _save(db, account, title="New title")
     assert err.value.status_code == status.HTTP_409_CONFLICT
-    assert props[key] == value
+    assert "deleted" in err.value.detail
+    assert props["title"] != "New title"
+    assert await _history(db) == []
 
 
 @pytest.mark.asyncio
@@ -495,7 +524,7 @@ async def test_a_licence_the_form_did_not_send_stays(db, account, member_of, cat
     assert props["license"] == "CC0-1.0"
 
 
-def test_a_save_swaps_in_the_details_and_refreshes_the_list(
+def test_a_save_closes_the_dialog_and_says_so_above_the_list(
     client, account, signed_in, member_of, catalogue
 ):
     signed_in(account)
@@ -509,15 +538,37 @@ def test_a_save_swaps_in_the_details_and_refreshes_the_list(
 
     assert resp.status_code == status.HTTP_200_OK
     assert props["title"] == "New title"
-    # Errors land in the form; a success replaces the whole section.
-    assert resp.headers["HX-Retarget"] == "#imagery-details"
-    assert resp.headers["HX-Reswap"] == "outerHTML"
-    assert "Saved." in resp.text
-    # The next save is compared against what was just written.
-    assert 'name="seen_title" value="New title"' in resp.text
-    # The list behind the dialog asks again.
+    assert resp.headers["HX-Retarget"] == "#imagery-notice"
+    assert resp.headers["HX-Reswap"] == "beforeend"
+    assert '<wa-toast-item variant="success"' in resp.text
+    assert "Saved the details of New title." in resp.text
+    assert "<form" not in resp.text
     assert "imagery-changed" in resp.headers["HX-Trigger"]
     assert [c.field for c in client.recorded] == ["title"]
+
+
+def test_details_changed_meanwhile_are_shown_in_the_form(
+    client, account, signed_in, member_of, catalogue
+):
+    signed_in(account)
+    member_of()
+    catalogue(account["sub"], title="Their title")
+
+    with client:
+        resp = client.post(
+            "/imagery/item-1/details", data=_form(title="New title"), headers=_HTMX
+        )
+
+    assert resp.status_code == status.HTTP_409_CONFLICT
+    assert resp.headers["HX-Retarget"] == "#imagery-details"
+    assert resp.headers["HX-Reswap"] == "outerHTML"
+    assert '<wa-callout variant="warning">' in resp.text
+    assert "open it again" not in resp.text
+    # The next save is compared against what is stored now.
+    assert 'name="seen_title" value="Their title"' in resp.text
+    # The dialog stays open.
+    assert "HX-Trigger" not in resp.headers
+    assert client.recorded == []
 
 
 def test_a_refused_save_is_a_callout_for_the_form(

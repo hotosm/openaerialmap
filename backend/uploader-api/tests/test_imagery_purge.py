@@ -64,7 +64,10 @@ async def test_a_purge_removes_the_item_then_the_upload_folder(db, new_upload, r
     assert count == 4
     assert removed["items"] == [upload.id]
     assert removed["prefixes"] == [f"u-test/{upload.id}/"]
-    assert (await DbUpload.one(db, upload.id)).purged_at is not None
+    purged = await DbUpload.one(db, upload.id)
+    assert purged.purged_at is not None
+    # Manage shows it as when the upload finished.
+    assert purged.updated_at == upload.updated_at
     assert await _history(db, upload.id) == [("item", "hotosm|admin", _REASON)]
 
 

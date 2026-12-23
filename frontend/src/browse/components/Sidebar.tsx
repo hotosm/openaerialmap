@@ -17,6 +17,7 @@ interface Props {
   // Pagination resets when this changes. Defaults to the list of ids, so a
   // list that only grows should pass something stable.
   resetKey?: string;
+  onClose?: () => void;
 }
 
 export default function Sidebar({
@@ -28,6 +29,7 @@ export default function Sidebar({
   empty,
   footer,
   resetKey,
+  onClose,
 }: Props) {
   const [visibleCount, setVisibleCount] = useState(SIDEBAR_PAGE_SIZE);
   const listRef = useRef<HTMLDivElement | null>(null);
@@ -93,7 +95,25 @@ export default function Sidebar({
             <span className="w-2 h-2 rounded-full bg-cyan-500" />
             {headerText}
           </p>
-          {headerAction}
+          <div className="flex shrink-0 items-center gap-3">
+            {headerAction}
+            {onClose && (
+              <button
+                type="button"
+                aria-label="Close image list"
+                className="-mr-2 flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full text-gray-500 transition-colors hover:bg-gray-100 hover:text-gray-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-600 md:hidden"
+                onClick={onClose}
+              >
+                <wa-icon
+                  name="xmark"
+                  variant="solid"
+                  auto-width
+                  class="text-sm"
+                  aria-hidden="true"
+                />
+              </button>
+            )}
+          </div>
         </div>
       </div>
 
