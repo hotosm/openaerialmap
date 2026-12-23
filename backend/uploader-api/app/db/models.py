@@ -204,6 +204,7 @@ class DbUpload:
 
         Mirrors `uploads_external_id_active_idx`: failed and aborted attempts do
         not hold the key, so an external system can retry a publish that broke.
+        Nor do purged uploads, so the same imagery can be published again.
         """
         if not external_id:
             return None
@@ -211,6 +212,7 @@ class DbUpload:
             await cur.execute(
                 "SELECT * FROM uploads WHERE external_id = %(e)s "
                 "AND status NOT IN ('Failed', 'Error', 'Aborted') "
+                "AND purged_at IS NULL "
                 "ORDER BY created_at DESC LIMIT 1;",
                 {"e": external_id},
             )

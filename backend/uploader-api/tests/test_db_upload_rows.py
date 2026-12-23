@@ -85,6 +85,20 @@ async def test_a_failed_attempt_releases_its_external_id(db, new_upload):
 
 
 @pytest.mark.asyncio
+async def test_a_purged_upload_releases_its_external_id(db, new_upload):
+    external_id = f"dronetm:{uuid.uuid4()}"
+    first = await new_upload(status="Succeeded", external_id=external_id)
+    await DbUpload.mark_purge_started(db, first.id)
+    assert (await DbUpload.find_by_external_id(db, external_id)).id == first.id
+
+    await DbUpload.mark_purged(db, first.id)
+    assert await DbUpload.find_by_external_id(db, external_id) is None
+
+    second = await new_upload(status="Processing", external_id=external_id)
+    assert (await DbUpload.find_by_external_id(db, external_id)).id == second.id
+
+
+@pytest.mark.asyncio
 async def test_a_stalled_upload_stops_counting_against_the_quota(db, new_upload):
     """A lost final callback must not cost the user a slot for ever."""
     upload = await new_upload(status="Registering")

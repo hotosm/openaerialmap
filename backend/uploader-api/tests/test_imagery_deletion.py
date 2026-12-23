@@ -374,7 +374,7 @@ async def test_an_unowned_item_needs_an_admin(
     admins("admin@example.org")
     resp = await _delete(db, {**account, **_ADMIN}, item_id)
     assert EXPIRES_FIELD in props
-    # The admin don't see the message "contar OAM team"
+    # The admin doesn't see the message "contact the OAM team"
     assert resp.context["restorable"] is True
 
 

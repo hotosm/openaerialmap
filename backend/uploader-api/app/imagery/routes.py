@@ -1155,7 +1155,7 @@ async def restore_imagery(
     if await _purge_began(db, item_id, lock=True):
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=_PURGE_BEGAN)
     expires = item["properties"][EXPIRES_FIELD]
-    # If the item fails, the record back with the request...
+    # Recorded first, so a refused write rolls the record back with the request.
     await DbImageryChange.create(
         db,
         DbImageryChange(

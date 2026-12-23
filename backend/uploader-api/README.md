@@ -304,10 +304,11 @@ Remote fetching is guarded against SSRF and unsafe content:
 - `FETCH_ALLOW_PRIVATE_HOSTS=true` is only for local and e2e testing.
 
 `external_id` is an opaque idempotency key, conventionally `<source>:<id>`.
-Active and successful uploads reserve it; failed uploads may be retried. Resolve
-it with `GET /api/v1/uploads/lookup?external_id=…`. `external_url` becomes the
-published STAC `via` link, while `source_url` is never published. The upload ID
-is also the STAC item ID.
+Active and successful uploads reserve it; failed uploads may be retried, and
+purged imagery may be uploaded again. Resolve it with
+`GET /api/v1/uploads/lookup?external_id=…`. `external_url` becomes the published
+STAC `via` link, while `source_url` is never published. The upload ID is also
+the STAC item ID.
 
 The pipeline warns, but does not reject, when the original file's checksum is
 already published.
