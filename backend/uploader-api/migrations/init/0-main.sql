@@ -62,6 +62,12 @@ CREATE TABLE IF NOT EXISTS uploads (
     -- `hotosm-org|<HOT Login group id>`, chosen at upload by one of its
     -- members. NULL: the uploading account owns it.
     owner_id TEXT,
+    -- Repeated in ../6-imagery-purge.sql. Set before anything is deleted, so
+    -- the next run finishes a purge that stopped part-way.
+    purge_started_at TIMESTAMPTZ,
+    -- Repeated in ../6-imagery-purge.sql. The row stays, so the next runs can
+    -- clear a tilepack written after it.
+    purged_at TIMESTAMPTZ,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
@@ -71,11 +77,13 @@ CREATE INDEX IF NOT EXISTS uploads_user_sub_idx ON uploads (user_sub);
 CREATE INDEX IF NOT EXISTS uploads_status_idx ON uploads (status);
 
 -- Partial: a failed or aborted attempt must not lock an external system out of
--- ever publishing that dataset.
+-- ever publishing that dataset, nor must one whose imagery was purged.
+-- Repeated in ../7-external-id-purged.sql.
 CREATE UNIQUE INDEX IF NOT EXISTS uploads_external_id_active_idx
     ON uploads (external_id)
     WHERE external_id IS NOT NULL
-      AND status NOT IN ('Failed', 'Error', 'Aborted');
+      AND status NOT IN ('Failed', 'Error', 'Aborted')
+      AND purged_at IS NULL;
 
 CREATE INDEX IF NOT EXISTS uploads_checksum_idx
     ON uploads (checksum)
@@ -99,6 +107,8 @@ CREATE TABLE IF NOT EXISTS imagery_changes (
     actor_sub TEXT NOT NULL,
     old_value TEXT,
     new_value TEXT,
+    -- Repeated in ../6-imagery-purge.sql. Required for an admin purge.
+    reason TEXT,
     changed_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 ALTER TABLE IF EXISTS imagery_changes OWNER TO current_user;

@@ -34,10 +34,11 @@ spec:
             - |
               set -o pipefail
               base="{{ .Values.titiler.url }}/collections/{{ first .Values.collections }}"
+              # Deleted imagery keeps its Item until purged (ADR 0012); leave it out.
               id=$(curl -sSf --connect-timeout 5 --max-time 15 --retry 5 --retry-connrefused \
                 -X POST "{{ .Values.titiler.url }}/searches/register" \
                 -H "content-type: application/json" \
-                -d '{"collections":{{ .Values.collections | toJson }},"metadata":{"type":"mosaic"}}' \
+                -d '{"collections":{{ .Values.collections | toJson }},"filter-lang":"cql2-json","filter":{"op":"isNull","args":[{"property":"expires"}]},"metadata":{"type":"mosaic"}}' \
                 | sed 's/.*"id":"\([0-9a-f]*\)".*/\1/')
               if [ ${#id} -eq 32 ]; then base="{{ .Values.titiler.url }}/searches/$id"; else echo "mosaic registration failed, serving $base" >&2; fi
               echo "return 302 $base/tiles/WebMercatorQuad/\$zoom_level/\$x/\$y.png?assets=visual;" > /mosaic/redirect.conf

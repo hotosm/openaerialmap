@@ -32,6 +32,13 @@ options:
   (Calico, Cilium; on EKS the VPC CNI addon needs `enableNetworkPolicy: "true"`)
   - elsewhere it applies and looks healthy while doing nothing, so test it.
 - **Optional bundled Argo Workflows** (`argo.enabled`) - see above.
+- **Imagery purge CronJob** (`purge.enabled`, off) - once a day, purges imagery
+  whose grace period has ended (ADR 0012) with the app image and environment.
+  Turn it on once the environment's bucket has been checked for versioning, CDN
+  caching and copies left by a rename: a purge cannot be undone.
+  It lists and deletes objects, so the S3 credentials need `s3:ListBucket` and
+  `s3:DeleteObject`. Run it now
+  with `kubectl create job --from=cronjob/<release>-uploader-api-purge purge-now`.
 - **Optional catalogue seed Job** (`seed.enabled`, off) - a post-install hook
   that mirrors another deployment's public catalogue into this one. See below.
 - **Optional in-cluster object store** (`s3.rustfs.enabled`, off) - the RustFS

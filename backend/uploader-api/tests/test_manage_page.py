@@ -553,6 +553,25 @@ def test_a_link_to_imagery_opens_its_edit_dialog_over_the_list(
     assert 'hx-post="/imagery/item-1/details"' in resp.text
 
 
+def test_an_admin_following_a_link_to_deleted_imagery_can_restore_it(
+    client, account, signed_in, member_of, imagery, published, admins
+):
+    admin = {**account, "email": "admin@example.org", "email_verified": True}
+    signed_in(admin)
+    admins("admin@example.org")
+    member_of()
+    published("hotosm|someone-else", expires="2999-12-23T10:00:00Z")
+
+    # The deleted items are not listed anywhere, admin reach them by direct link
+    with client:
+        resp = client.get("/imagery/item-1")
+
+    assert resp.status_code == status.HTTP_200_OK
+    assert 'id="imagery-list"' in resp.text
+    assert _OPEN_DIALOG.search(resp.text)
+    assert 'hx-post="/imagery/item-1/restore"' in resp.text
+
+
 def test_htmx_gets_the_edit_dialog_alone(
     client, account, signed_in, member_of, published
 ):
@@ -712,6 +731,23 @@ def test_organisation_imagery_shows_its_steps_to_the_organisation(  # noqa: PLR0
 
     assert resp.status_code == status.HTTP_200_OK
     assert resp.text.count('class="oam-steps__done"') == 4
+
+
+def test_a_deleted_upload_is_not_found_for_a_colleague(  # noqa: PLR0913
+    client, account, signed_in, member_of, own_uploads, monkeypatch
+):
+    signed_in(account)
+    member_of(organisations.Organisation(id="org-1", name="Mappers", role="manager"))
+    upload = _upload({"sub": "hotosm|a-colleague"}, status="Succeeded")
+    own_uploads.uploads[upload.id] = upload
+    item = _item(upload.id, "hotosm-org|org-1")
+    item["properties"]["expires"] = "2099-01-01T00:00:00Z"
+    _catalogued(monkeypatch, item)
+
+    with client:
+        resp = client.get(f"/imagery/uploads/{upload.id}", headers=_HTMX)
+
+    assert resp.status_code == status.HTTP_404_NOT_FOUND
 
 
 def test_a_published_upload_manage_does_not_list_is_not_found(  # noqa: PLR0913

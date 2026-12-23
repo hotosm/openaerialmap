@@ -93,3 +93,48 @@ def upload_id_from_key(key: str) -> str:
     """Extract the upload ID from a build_key() key."""
     parts = key.split("/")
     return parts[-2] if len(parts) >= 2 else ""
+
+
+def upload_prefix(key: str, upload_id: str) -> str:
+    """Return the folder holding every file of one upload, from its build_key() key.
+
+    Raises `ValueError` for any other shape: a short or foreign key would make
+    the prefix cover other uploads, or the whole bucket.
+    """
+    parts = key.split("/")
+    if len(parts) != 3 or not parts[0] or not parts[2] or parts[1] != upload_id:
+        raise ValueError(f"{key!r} is not a key of upload {upload_id}")
+    return f"{parts[0]}/{upload_id}/"
+
+
+# The most keys one DeleteObjects call accepts.
+_DELETE_BATCH = 1000
+
+
+def delete_prefix(prefix: str) -> int:
+    """Delete every object under an upload's prefix and return how many there were."""
+    # Anything shorter than `<owner>/<upload id>/` covers other uploads.
+    if prefix.count("/") != 2 or not prefix.endswith("/") or prefix.startswith("/"):
+        raise ValueError(f"refusing to delete under {prefix!r}")
+    client = internal_client()
+    pages = client.get_paginator("list_objects_v2").paginate(
+        Bucket=settings.S3_BUCKET,
+        Prefix=prefix,
+        PaginationConfig={"PageSize": _DELETE_BATCH},
+    )
+    removed = 0
+    for page in pages:
+        keys = [{"Key": obj["Key"]} for obj in page.get("Contents", [])]
+        if not keys:
+            continue
+        result = client.delete_objects(
+            Bucket=settings.S3_BUCKET, Delete={"Objects": keys, "Quiet": True}
+        )
+        # Quiet mode lists only the failures.
+        if errors := result.get("Errors"):
+            raise RuntimeError(
+                f"Could not delete {len(errors)} objects under {prefix}: "
+                f"{errors[0].get('Code')} {errors[0].get('Message')}"
+            )
+        removed += len(keys)
+    return removed

@@ -200,6 +200,7 @@ type response struct {
 //   - 202 {"status":"started"} or {"status":"in_progress"}
 //   - 200 {"status":"ready","url":"https://..."}
 //   - 409 {"status":"failed","message":"...","retry_after":N}
+//   - 409 {"status":"error","message":"stac item is deleted"}
 //
 // 409 is terminal for retry_after seconds; 429 is retryable.
 func (h *Handler) postTilepack(w http.ResponseWriter, r *http.Request) {
@@ -270,6 +271,11 @@ func (h *Handler) postTilepack(w http.ResponseWriter, r *http.Request) {
 		}
 		log.Printf("stac lookup failed: stac_id=%s err=%v", id, err)
 		respond(http.StatusBadGateway, response{Status: "error", Message: "stac lookup failed"}, "stac_lookup_failed")
+		return
+	}
+	// Deleted (ADR 0012): an archive built now would outlive the imagery.
+	if _, deleted := item.Properties["expires"]; deleted {
+		respond(http.StatusConflict, response{Status: "error", Message: "stac item is deleted"}, "deleted")
 		return
 	}
 

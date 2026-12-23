@@ -1,0 +1,56 @@
+{{- if .Values.purge.enabled }}
+# Purges imagery whose grace period has ended (ADR 0012).
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ include "chart.fullname" . }}-purge
+  labels:
+    {{- include "chart.labels" . | nindent 4 }}
+    app.kubernetes.io/component: purge
+spec:
+  schedule: {{ .Values.purge.schedule | quote }}
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: {{ .Values.purge.backoffLimit }}
+      activeDeadlineSeconds: {{ .Values.purge.activeDeadlineSeconds }}
+      ttlSecondsAfterFinished: {{ .Values.purge.ttlSecondsAfterFinished }}
+      template:
+        metadata:
+          labels:
+            {{- include "chart.selectorLabels" . | nindent 12 }}
+            app.kubernetes.io/component: purge
+        spec:
+          restartPolicy: Never
+          {{- with .Values.imagePullSecrets }}
+          imagePullSecrets:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          serviceAccountName: {{ include "chart.serviceAccountName" . }}
+          {{- with .Values.podSecurityContext }}
+          securityContext:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          containers:
+            - name: purge
+              image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+              imagePullPolicy: {{ .Values.image.pullPolicy }}
+              {{- with .Values.securityContext }}
+              securityContext:
+                {{- toYaml . | nindent 16 }}
+              {{- end }}
+              command: ["python", "-m", "app.imagery.purge", "expired"]
+              env:
+                {{- include "chart.dbEnv" . | nindent 16 }}
+                {{- include "chart.s3Env" . | nindent 16 }}
+                {{- include "chart.envVars" . | nindent 16 }}
+              {{- if .Values.existingSecret.name }}
+              envFrom:
+                - secretRef:
+                    name: {{ .Values.existingSecret.name | quote }}
+              {{- end }}
+              resources:
+                {{- toYaml .Values.resources | nindent 16 }}
+{{- end }}

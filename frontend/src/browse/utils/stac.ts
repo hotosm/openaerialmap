@@ -148,6 +148,7 @@ export async function fetchPage(request: PageRequest, signal?: AbortSignal): Pro
 }
 
 // The first page of imagery owned by any of `ownerIds`, newest capture first.
+// `expires` marks deleted imagery (ADR 0012), which its owners can no longer act on.
 export function searchByOwners(ownerIds: string[], signal?: AbortSignal): Promise<SearchPage> {
   return fetchPage(
     {
@@ -158,7 +159,13 @@ export function searchByOwners(ownerIds: string[], signal?: AbortSignal): Promis
         // collection. Naming it keeps pgstac on that partition.
         collections: [COLLECTION_ID],
         "filter-lang": "cql2-json",
-        filter: { op: "in", args: [{ property: "oam:owner_id" }, ownerIds] },
+        filter: {
+          op: "and",
+          args: [
+            { op: "in", args: [{ property: "oam:owner_id" }, ownerIds] },
+            { op: "isNull", args: [{ property: "expires" }] },
+          ],
+        },
         sortby: [{ field: "properties.datetime", direction: "desc" }],
         limit: MY_IMAGERY_PAGE_SIZE,
       },

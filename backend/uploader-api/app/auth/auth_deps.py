@@ -3,6 +3,7 @@
 Normalize identities as ``provider|id``. Disabled auth uses a local admin.
 """
 
+import logging
 from types import SimpleNamespace
 from typing import Any
 
@@ -17,11 +18,13 @@ from app.db.models import ANONYMOUS_SUB, DbUser
 # hotosm-auth is optional when authentication is disabled.
 try:
     from hotosm_auth_litestar import (
+        get_config,
         get_current_user,
         get_current_user_optional,
         setup_auth,
     )
 except ImportError:  # pragma: no cover
+    get_config = None
     get_current_user = None
     get_current_user_optional = None
     setup_auth = None
@@ -34,7 +37,9 @@ try:
 except ImportError:  # pragma: no cover
     get_token_from_request = None
 
-_LOCAL_ADMIN = SimpleNamespace(sub="custom|1", username="localadmin", is_admin=True)
+log = logging.getLogger(__name__)
+
+_LOCAL_ADMIN = SimpleNamespace(sub="custom|1", username="localadmin")
 
 
 def _pick(user: object, *names: str) -> Any:
@@ -91,6 +96,32 @@ def get_user_email(user: object) -> str | None:
     """Return the user's email if present."""
     email = _pick(user, "email", "email_address")
     return str(email) if email else None
+
+
+def _admin_emails() -> list[str]:
+    """Return the lowercased ADMIN_EMAILS that hotosm-auth loaded at startup."""
+    return get_config().admin_email_list if get_config else []
+
+
+def is_admin(user: object) -> bool:
+    """Return whether the signed-in user is an OAM admin.
+
+    HOT Login has no admin role; each tool names its admins by email in
+    ADMIN_EMAILS. With auth disabled, the local user is one.
+    """
+    if user is _LOCAL_ADMIN:
+        return True
+    email = get_user_email(user)
+    if not email or email.lower() not in _admin_emails():
+        return False
+
+    if _pick(user, "email_verified") is not True:
+        log.warning(
+            "Admin %s refused: HOT Login has not verified their email",
+            _pick(user, "id", "sub"),
+        )
+        return False
+    return True
 
 
 async def mirror_user(db: AsyncConnection, user: object) -> DbUser:

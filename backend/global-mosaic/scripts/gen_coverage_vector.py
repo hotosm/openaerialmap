@@ -57,6 +57,9 @@ if not PG_DSN:
 
 COLLECTION = os.getenv("COLLECTION", "openaerialmap")
 
+# `expires` marks deleted imagery, which leaves the map before its purge (ADR 0012).
+NOT_DELETED_SQL = "NOT (content->'properties' ? 'expires')"
+
 # Deployment allowlist for collections shown in the browser.
 # Footprints and density use it; stats use catalog_stats.py's groups.
 FOOTPRINT_COLLECTIONS = [
@@ -301,7 +304,7 @@ def get_density_features() -> None:
     # wrong key returns NULL for every item and lumps everything into
     # `count_aircraft`, so the frontend's satellite/uav filters match
     # nothing.
-    centroid_query = """
+    centroid_query = f"""
         SELECT collection::text AS collection,
                ST_X(ST_Centroid(geometry)) AS lon,
                ST_Y(ST_Centroid(geometry)) AS lat,
@@ -333,6 +336,7 @@ def get_density_features() -> None:
         FROM pgstac.items
         WHERE collection = ANY(%s)
           AND geometry && ST_MakeEnvelope(%s, %s, %s, %s, 4326)
+          AND {NOT_DELETED_SQL}
     """
     params = [FOOTPRINT_COLLECTIONS] + list(BBOX)
 
@@ -635,6 +639,7 @@ def get_footprint_features() -> None:
             pgstac.content_hydrate(items) AS content
         FROM pgstac.items AS items
         WHERE collection = ANY(%s)
+          AND {NOT_DELETED_SQL}
         {where_bbox}
         ORDER BY datetime DESC NULLS LAST;
     """

@@ -452,3 +452,25 @@ func TestClientIP(t *testing.T) {
 		})
 	}
 }
+
+func TestDeletedItemIsRefused(t *testing.T) {
+	jobs := &fakeJobs{}
+	h, _ := newTestHandler(jobs, newFakeStore())
+	item := packableItem()
+	// A deleted Item keeps serving tiles until its purge (ADR 0012), but
+	// nothing new should be built for it.
+	item.Properties = map[string]any{"expires": "2026-12-23T10:00:00Z"}
+	h.stac = &fakeCatalogue{item: item}
+
+	code, resp := post(t, h)
+
+	if code != http.StatusConflict {
+		t.Fatalf("status = %d, want %d", code, http.StatusConflict)
+	}
+	if resp.Message != "stac item is deleted" {
+		t.Fatalf("message = %q, want %q", resp.Message, "stac item is deleted")
+	}
+	if len(jobs.created) != 0 {
+		t.Fatalf("created %d jobs, want none", len(jobs.created))
+	}
+}

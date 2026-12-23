@@ -27,6 +27,8 @@ from app.uploads import pgstac
 
 _ORG = organisations.Organisation(id="org-1", name="Mappers", role="manager")
 _HTMX = {"HX-Request": "true"}
+# A deletion's `expires`, still inside its grace period.
+_LATER = "2099-01-01T00:00:00Z"
 
 # What the page shows for the Item `catalogue` stores.
 _SHOWN = {
@@ -210,9 +212,11 @@ def test_the_page_routes_are_registered():
         "/imagery",
         "/imagery/{item_id:str}",
         "/imagery/{item_id:str}/transfer",
+        "/imagery/{item_id:str}/delete",
         "/imagery/uploads/{upload_id:str}",
         "/imagery/{item_id:str}/owner",
         "/imagery/{item_id:str}/details",
+        "/imagery/{item_id:str}/restore",
     }
 
 
@@ -436,6 +440,42 @@ async def test_a_change_made_after_the_check_is_not_overwritten(  # noqa: PLR091
     assert resp.status_code == expected
     assert props[key] == value
     # The answer is not an error, so the records are dropped by hand.
+    assert await _history(db) == []
+
+
+@pytest.mark.asyncio
+async def test_imagery_deleted_after_the_check_is_not_edited(
+    db, account, member_of, catalogue, monkeypatch
+):
+    member_of()
+    props = catalogue(account["sub"])
+    read = pgstac.get_item
+
+    async def deleted_meanwhile(item_id):
+        item = await read(item_id)
+        snapshot = {**item, "properties": dict(item["properties"])}
+        props["expires"] = _LATER
+        return snapshot
+
+    monkeypatch.setattr(pgstac, "get_item", deleted_meanwhile)
+
+    with pytest.raises(HTTPException) as err:
+        await _save(db, account, title="New title")
+    assert err.value.status_code == status.HTTP_409_CONFLICT
+    assert "deleted" in err.value.detail
+    assert props["title"] != "New title"
+    assert await _history(db) == []
+
+
+@pytest.mark.asyncio
+async def test_deleted_imagery_cannot_be_edited(db, account, member_of, catalogue):
+    member_of()
+    props = catalogue(account["sub"], expires=_LATER)
+
+    with pytest.raises(HTTPException) as err:
+        await _save(db, account, license="CC-BY-4.0")
+    assert err.value.status_code == status.HTTP_409_CONFLICT
+    assert props["license"] == "CC-BY-NC-4.0"
     assert await _history(db) == []
 
 
