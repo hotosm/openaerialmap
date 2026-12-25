@@ -10,7 +10,7 @@ from litestar.di import Provide
 from litestar.exceptions import HTTPException
 from litestar.plugins.jinja import JinjaTemplateEngine
 from litestar.template.config import TemplateConfig
-from litestar.testing import create_test_client
+from litestar.testing import RequestFactory, create_test_client
 from psycopg import AsyncConnection
 
 import app
@@ -82,7 +82,8 @@ async def test_an_anonymous_upload_names_nobody(db):
     # Dropped however it was filled in, not just left undefaulted.
     assert "contact" not in upload.dataset_meta
     caller = get_user_sub(_USER)
-    assert upload.id not in [u.id for u in await DbUpload.for_user(db, caller)]
+    listed = await DbUpload.unpublished(db, caller, limit=50, offset=0)
+    assert upload.id not in [u.id for u in listed]
     assert await DbUpload.get_owned(db, upload.id, caller) is None
 
 
@@ -185,6 +186,7 @@ async def test_the_upload_session_hands_back_the_row_id(monkeypatch):
         data=CreateMultipartBody(filename="o.tif", title="t", size_bytes=1),
         auth_user=_USER,
         db=MagicMock(spec=AsyncConnection),
+        request=RequestFactory().post("/"),
     )
     assert resp["id"] == row.id
     assert resp["key"] == row.s3_key
