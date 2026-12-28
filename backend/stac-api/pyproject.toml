@@ -7,3 +7,6 @@ requires-python = ">=3.13"
 dependencies = [
     "stac-fastapi-pgstac[server]~=5.0.2",
 ]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
