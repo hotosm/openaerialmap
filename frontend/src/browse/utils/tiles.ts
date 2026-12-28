@@ -93,25 +93,29 @@ function itemTileJsonUrl(
 // Zoom cap used when an item's own `maxzoom` cannot be read.
 export const DEFAULT_MAX_ZOOM = 22;
 
-// Highest zoom level an item has native detail for, read from its TileJSON.
-// Resolves to `null` (never rejects) when the request fails, times out or the
-// value is not a sensible zoom level, so callers can fall back to a default.
-export async function fetchItemMaxZoom(
+// Full extent and highest native zoom level of an item, read from its TileJSON.
+// Never rejects. A value is `null` when the request fails, times out or the
+// value is not sensible, so callers can fall back to a default.
+export async function fetchItemTileJson(
   itemId: string,
   collection: string | undefined,
   assetName: string | undefined,
-): Promise<number | null> {
+): Promise<{ bounds: number[] | null; maxZoom: number | null }> {
   try {
     const res = await fetch(itemTileJsonUrl(itemId, collection, assetName), {
       signal: AbortSignal.timeout(5000),
     });
-    if (!res.ok) return null;
-    const maxzoom: unknown = (await res.json())?.maxzoom;
-    return typeof maxzoom === "number" && Number.isInteger(maxzoom) && maxzoom > 0 && maxzoom <= 30
-      ? maxzoom
-      : null;
+    const data = res.ok ? await res.json() : null;
+    const maxzoom: unknown = data?.maxzoom;
+    return {
+      bounds: Array.isArray(data?.bounds) && data.bounds.length === 4 ? data.bounds : null,
+      maxZoom:
+        typeof maxzoom === "number" && Number.isInteger(maxzoom) && maxzoom > 0 && maxzoom <= 30
+          ? maxzoom
+          : null,
+    };
   } catch {
-    return null;
+    return { bounds: null, maxZoom: null };
   }
 }
 
