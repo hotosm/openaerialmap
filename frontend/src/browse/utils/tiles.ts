@@ -14,6 +14,30 @@ export function getTmsUrl(p: RawTileProperties): string | null {
   return p.render_params ? `${base}&${p.render_params}` : `${base}&nodata=0`;
 }
 
+// TiTiler render of one item, warped to Web Mercator and cut to `bbox`, so it
+// lines up when stretched over those corners. The static thumbnail is in the
+// source projection (usually UTM) and comes out skewed.
+export function getPreviewUrl(p: RawTileProperties, bbox: number[]): string {
+  // Same render settings as getTmsUrl, so a preview matches its full-res tiles.
+  const params = new URLSearchParams(p.render_params || "nodata=0");
+  let asset = p.asset_name || "visual";
+  // The bbox endpoint only honours band selection as part of the asset name.
+  const bands = params.getAll("bidx");
+  if (bands.length) {
+    params.delete("bidx");
+    asset += `|bidx=${bands.join(",")}`;
+  }
+  params.set("assets", asset);
+  params.set("dst_crs", "EPSG:3857");
+  params.set("max_size", "512");
+
+  const collection = p.collection || COLLECTION_ID;
+  return (
+    `${STAC_TITILER_URL}/collections/${collection}/items/${p._id}` +
+    `/bbox/${bbox.join(",")}.png?${params}`
+  );
+}
+
 // Query param avoids browser cache conflict with sidebar <img> tags,
 // which fetch the same thumbnail without CORS.
 export function thumbUrl(url: string | null | undefined): string | null {
