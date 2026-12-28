@@ -35,6 +35,19 @@ function tmsTemplate(p: ImageFeature["properties"]): string {
   return p.renderParams ? `${base}&${p.renderParams}` : `${base}&nodata=0`;
 }
 
+// credit line to paste into a changeset comment
+function attributionText(p: ImageFeature["properties"]): string {
+  const parts = [p.title || p.id, p.provider, p.license, formatDate(p.date)].filter(Boolean);
+  return p.id ? `${parts.join(" - ")} (${p.id})` : parts.join(" - ");
+}
+
+// one entry per copy button, used by the sr-only message below
+const copyTargets: Record<string, string> = {
+  link: "Link",
+  tms: "TMS URL",
+  attribution: "Attribution",
+};
+
 // STAC Browser (https://github.com/radiantearth/stac-browser) reads a
 // remote catalog via `/external/<url without protocol>` and renders a
 // rich metadata page for the item - useful for anything beyond the
@@ -179,6 +192,16 @@ export default function ImageCard({ feature, onSelect, isSelected }: Props) {
     return defaultLabel;
   };
 
+  const copyAnnouncement = () => {
+    if (!copyFeedback) return "";
+    const failed = copyFeedback.endsWith("-failed");
+    const id = failed ? copyFeedback.slice(0, -"-failed".length) : copyFeedback;
+    const noun = copyTargets[id];
+    return failed
+      ? `Could not copy the ${noun ?? "text"}. Try again.`
+      : `${noun ?? "Text"} copied to clipboard.`;
+  };
+
   const shareUrl = () => {
     const url = new URL(window.location.href);
     if (p.id) url.searchParams.set("selected_id", p.id);
@@ -234,11 +257,7 @@ export default function ImageCard({ feature, onSelect, isSelected }: Props) {
       }`}
     >
       <span className="sr-only" aria-live="polite" aria-atomic="true">
-        {copyFeedback
-          ? copyFeedback.endsWith("-failed")
-            ? `Could not copy the ${copyFeedback.startsWith("link") ? "link" : "TMS URL"}. Try again.`
-            : `${copyFeedback === "link" ? "Link" : "TMS URL"} copied to clipboard.`
-          : ""}
+        {copyAnnouncement()}
       </span>
       {isSelected && (
         // Prominent deselect affordance. When an image is selected the
@@ -366,6 +385,16 @@ export default function ImageCard({ feature, onSelect, isSelected }: Props) {
               >
                 {copyLabel("tms", "Copy TMS")}
               </wa-button>
+              <wa-button
+                size="s"
+                appearance="outlined"
+                class="flex-1"
+                onClick={(e) => handleCopy(e, attributionText(p), "attribution")}
+              >
+                {copyLabel("attribution", "Copy attribution")}
+              </wa-button>
+            </div>
+            <div className="flex gap-2 mt-2">
               <wa-button size="s" appearance="outlined" class="flex-1" onClick={handleOpenId}>
                 Open iD
               </wa-button>
