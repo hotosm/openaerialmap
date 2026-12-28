@@ -119,6 +119,12 @@ type WaDialogAttributes = DetailedHTMLProps<HTMLAttributes<HTMLElement>, HTMLEle
   class?: string;
 };
 
+type WaPopoverAttributes = DetailedHTMLProps<HTMLAttributes<HTMLElement>, HTMLElement> & {
+  for?: string;
+  placement?: string;
+  class?: string;
+};
+
 interface CustomElements {
   "hot-announcement": HotAnnouncementAttributes;
   "hot-header": HotHeaderAttributes;
@@ -132,6 +138,7 @@ interface CustomElements {
   "wa-dropdown-item": WaDropdownItemAttributes;
   "wa-icon": WaIconAttributes;
   "wa-input": WaInputAttributes;
+  "wa-popover": WaPopoverAttributes;
   "wa-spinner": WaSpinnerAttributes;
   "wa-tag": WaTagAttributes;
 }
