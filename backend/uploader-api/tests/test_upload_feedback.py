@@ -93,3 +93,14 @@ def test_only_a_failure_that_could_land_next_time_is_retried():
     assert "xhr.status >= 500" in load
     assert 'partError("Upload cancelled", false)' in UPLOADER_JS
     assert 'partError("Network error while uploading", true)' in UPLOADER_JS
+
+
+def test_a_signed_in_upload_goes_to_manage_once_queued():
+    listener = UPLOADER_JS.split('form.addEventListener("submit"')[1]
+    leave = listener.index('window.location.assign("/imagery")')
+    assert listener.index("submitted = true;") < leave
+    assert "if (submitted && !anonymous)" in listener
+    # Read before the upload starts, not from a form that may have changed.
+    assert listener.index("const anonymous = isAnonymous(form);") < listener.index(
+        "await uploadFile("
+    )

@@ -1,0 +1,63 @@
+<section id="imagery-owner">
+  {% if conflict %}
+  <wa-callout variant="warning">
+    <span>{{ conflict }}</span>
+  </wa-callout>
+  {% endif %}
+  <p>This imagery is owned by <strong>{{ owner_name }}</strong>.</p>
+  {% if choices | length < 2 %}
+  <p class="oam-muted">
+    You do not belong to an organisation, so there is nobody to transfer it to.
+    Join one in HOT Login to share your imagery with it.
+  </p>
+  <div class="oam-actions">
+    <wa-button
+      appearance="outlined"
+      hx-get="/imagery/{{ item_id | urlencode }}"
+      hx-target="#imagery-dialog"
+      hx-swap="innerHTML"
+      >Back</wa-button
+    >
+  </div>
+  {% else %}
+  <form
+    class="oam-form"
+    hx-post="/imagery/{{ item_id | urlencode }}/owner"
+    hx-target="#imagery-owner-result"
+    hx-swap="innerHTML"
+    hx-disabled-elt="find wa-button[type='submit']"
+    hx-disinherit="hx-disabled-elt"
+  >
+    <p>
+      Move <strong>{{ title }}</strong> to another owner. They manage it from then on. You stay
+      recorded as the uploader.
+    </p>
+    <input type="hidden" name="current" value="{{ owner_id }}" />
+    <!-- Reads the current owner from the hidden field, so no id goes into the script. -->
+    <wa-select
+      name="owner"
+      label="New owner"
+      value="{{ owner_id }}"
+      required
+      hx-on:change="const form = this.closest('form'); form.querySelector('wa-button[type=submit]').disabled = this.value === form.elements.current.value"
+    >
+      {% for choice in choices %}
+      <wa-option value="{{ choice.id }}"
+        >{{ choice.name }}{% if choice.id == owner_id %} - current owner{% endif %}</wa-option
+      >
+      {% endfor %}
+    </wa-select>
+    <div id="imagery-owner-result"></div>
+    <div class="oam-actions">
+      <wa-button
+        appearance="outlined"
+        hx-get="/imagery/{{ item_id | urlencode }}"
+        hx-target="#imagery-dialog"
+        hx-swap="innerHTML"
+        >Cancel</wa-button
+      >
+      <wa-button type="submit" variant="brand" disabled>Transfer</wa-button>
+    </div>
+  </form>
+  {% endif %}
+</section>

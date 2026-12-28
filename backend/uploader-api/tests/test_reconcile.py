@@ -182,6 +182,8 @@ async def test_an_upload_that_never_reached_the_cluster_expires(db, new_upload):
 
     row = await DbUpload.get_owned(db, upload.id, upload.user_sub)
     assert row.status == UploadStatus.ABORTED
+    # Nobody chose to end it, so its owner has to see that it did.
+    assert await DbUpload.count_unpublished(db, upload.user_sub) == (0, 1)
 
 
 @pytest.mark.asyncio

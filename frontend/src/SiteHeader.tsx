@@ -1,15 +1,20 @@
 import { useEffect, useRef } from "react";
 
-import { ANNOUNCEMENT_URL } from "./browse/utils/constants";
+import { ANNOUNCEMENT_URL, UPLOADER_URL } from "./browse/utils/constants";
 import { appUrl } from "./appUrl";
 import { HANKO_URL } from "./auth";
 
 // Keep these tabs aligned with backend/uploader-api/app/templates/layout.html.
 
-interface HeaderTab {
+interface HeaderTabItem {
   label: string;
   href?: string;
   clickEvent?: () => void;
+}
+
+// `items` opens a submenu under the tab, one level deep.
+interface HeaderTab extends HeaderTabItem {
+  items?: HeaderTabItem[];
 }
 
 const HEADER_TABS: HeaderTab[] = [
@@ -23,6 +28,10 @@ const HEADER_TABS: HeaderTab[] = [
     label: "Contribute",
     href: appUrl("/contribute"),
     clickEvent: () => (window.location.href = appUrl("/contribute")),
+    items: [
+      { label: "Upload", href: UPLOADER_URL },
+      { label: "Manage", href: `${UPLOADER_URL}/imagery` },
+    ],
   },
 ];
 
@@ -70,7 +79,7 @@ export default function SiteHeader() {
               </button>
             </div>
           </wa-dropdown>
-          <hotosm-tool-menu></hotosm-tool-menu>
+          <hot-tool-menu></hot-tool-menu>
           {HANKO_URL && (
             <hotosm-auth hanko-url={HANKO_URL} button-variant="filled" button-color="primary" />
           )}

@@ -7,7 +7,7 @@ from pathlib import Path
 from litestar import Litestar, Request, Response, Router, get
 from litestar import status_codes as status
 from litestar.config.cors import CORSConfig
-from litestar.datastructures import ResponseHeader
+from litestar.datastructures import CacheControlHeader, ResponseHeader
 from litestar.di import Provide
 from litestar.exceptions import HTTPException
 from litestar.logging import LoggingConfig
@@ -29,6 +29,7 @@ from app.db.database import (
 )
 from app.htmx.htmx_helpers import callout, support_html
 from app.htmx.page_routes import page_router
+from app.imagery.routes import imagery_router
 from app.monitoring import (
     add_endpoint_profiler,
     get_otel_plugin,
@@ -47,7 +48,10 @@ TEMPLATE_DIR = Path(__file__).parent / "templates"
 _HEALTHCHECK_PATHS = ("/__lbheartbeat__", "/__heartbeat__")
 
 # Successful upload-list polls are routine noise.
-_POLLED_PATHS = ("/uploads", "/uploads/anonymous")
+_POLLED_PATHS = ("/uploads/anonymous",)
+# Marks a refresh htmx makes on its own, as distinct from a visit to the same
+# page; the log keeps visits and leaves out the refreshes every few seconds.
+_REFRESH_QUERY = "refresh=1"
 
 # A prefill link can carry a presigned source_url, which has no business in a
 # log. The page prefers the URL fragment, which never reaches us at all.
@@ -69,7 +73,8 @@ class _AccessLogFilter(logging.Filter):
             succeeded = str(status_code).startswith(("2", "3"))
             if succeeded and path in _HEALTHCHECK_PATHS:
                 return False
-            polled = path.split("?", maxsplit=1)[0] in _POLLED_PATHS
+            bare, _, query = path.partition("?")
+            polled = bare in _POLLED_PATHS or _REFRESH_QUERY in query.split("&")
             if succeeded and method == "GET" and polled:
                 return False
             redacted = redact_query_string(path)
@@ -203,7 +208,15 @@ def create_app() -> Litestar:
         _root_router(),
         page_router,
         upload_router,
-        create_static_files_router(path="/static", directories=[STATIC_DIR]),
+        imagery_router,
+        # Revalidate on every load (ETag, so usually a 304): the script and the
+        # form it drives ship together, and a browser's own heuristics would
+        # otherwise keep the old script for days after a deploy.
+        create_static_files_router(
+            path="/static",
+            directories=[STATIC_DIR],
+            cache_control=CacheControlHeader(no_cache=True),
+        ),
     ]
 
     if settings.AUTH_PROVIDER != AuthProvider.DISABLED and setup_auth is not None:

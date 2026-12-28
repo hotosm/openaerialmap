@@ -15,8 +15,8 @@ importers:
         specifier: 0.5.4
         version: 0.5.4
       '@hotosm/ui':
-        specifier: ^2.1.3
-        version: 2.1.3(@awesome.me/webawesome@3.11.0(@floating-ui/utils@0.2.11)(@types/node@24.12.2)(@types/react@19.2.14))
+        specifier: ^4.0.0
+        version: 4.0.0(@awesome.me/webawesome@3.11.0(@floating-ui/utils@0.2.11)(@types/node@24.12.2)(@types/react@19.2.14))
       '@turf/bbox':
         specifier: ^7.3.1
         version: 7.3.5
@@ -383,8 +383,8 @@ packages:
   '@hotosm/hanko-auth@0.5.4':
     resolution: {integrity: sha512-SYChf0myeXglzM9gbP0J56UkKnaRX6MjhE4uSrcXC4AVgOA9EgAR8YNbp9Rru2+aZCR30TeeAf3PZ6XQP7xdqQ==}
 
-  '@hotosm/ui@2.1.3':
-    resolution: {integrity: sha512-sgzuLACVPq+bHiG/76xAzxy/pWQPg7TXyNWygVwvb4ftbgnBA+55o4HtVSSz7Q+xfJx3S91kxoylMq1YjliUCw==}
+  '@hotosm/ui@4.0.0':
+    resolution: {integrity: sha512-C1zh3xw6K+CC535SGAtQnXL/P6LNt2mg6EJBtawNXq7ofwvzDpuKuKWaoOvVB4SYgTir+jbywI1SV+h6l9YCxA==}
     engines: {node: '>=18.0.0'}
     peerDependencies:
       '@awesome.me/webawesome': 3.11.0
@@ -2031,7 +2031,7 @@ snapshots:
     transitivePeerDependencies:
       - preact-render-to-string
 
-  '@hotosm/ui@2.1.3(@awesome.me/webawesome@3.11.0(@floating-ui/utils@0.2.11)(@types/node@24.12.2)(@types/react@19.2.14))':
+  '@hotosm/ui@4.0.0(@awesome.me/webawesome@3.11.0(@floating-ui/utils@0.2.11)(@types/node@24.12.2)(@types/react@19.2.14))':
     dependencies:
       '@awesome.me/webawesome': 3.11.0(@floating-ui/utils@0.2.11)(@types/node@24.12.2)(@types/react@19.2.14)
 
